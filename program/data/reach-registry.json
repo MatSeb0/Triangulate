@@ -1,0 +1,578 @@
+{
+  "version": "1",
+  "entries": [
+    {
+      "id": "the-hacker-news",
+      "layer": "news",
+      "route": "api",
+      "adapter": "source_thehackernews",
+      "endpoint": "https://thehackernews.com",
+      "key_env": null,
+      "rate_limit": "none stated",
+      "terms_note": "a news site that is not Hacker News, copyrighted articles, attribution: link the article and name the site",
+      "good_for": [
+        "security news"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://thehackernews.com/feeds/posts/summary",
+      "hosts": [
+        "thehackernews.com"
+      ],
+      "endpoints": {
+        "search": "/feeds/posts/summary"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 5.0
+      }
+    },
+    {
+      "id": "direct-fetch",
+      "layer": "open-web",
+      "route": "script",
+      "adapter": "net",
+      "endpoint": null,
+      "key_env": null,
+      "rate_limit": null,
+      "terms_note": "honest product user agent, robots files are not read and a page is asked for once, a refusal or a login or a paywall or a challenge is never passed, per-host throttle, any host that passes the network policy",
+      "good_for": [
+        "raw page and PDF text for quote matching"
+      ],
+      "status": "active",
+      "last_verified": null,
+      "sources_note": null,
+      "hosts": [],
+      "endpoints": {},
+      "budget": {
+        "max_calls": null,
+        "min_interval_s": null
+      }
+    },
+    {
+      "id": "openalex",
+      "layer": "scholarly",
+      "route": "api",
+      "adapter": "apis",
+      "endpoint": "https://api.openalex.org",
+      "key_env": "OPENALEX_API_KEY",
+      "rate_limit": "10 requests per second without a key, 30 with one, the key raises the daily budget tenfold and is needed for cursor paging past the first page",
+      "terms_note": "the key goes only to this host, in the query of the address, and is never logged or written",
+      "good_for": [
+        "scholarly search",
+        "seed works",
+        "backward and forward citation chaining",
+        "work metadata"
+      ],
+      "status": "active",
+      "last_verified": "2026-11-24",
+      "sources_note": "https://help.openalex.org/api/authentication/",
+      "hosts": [
+        "api.openalex.org"
+      ],
+      "endpoints": {
+        "openalex_search": "/works"
+      },
+      "budget": {
+        "max_calls": null,
+        "min_interval_s": 0.1
+      }
+    },
+    {
+      "id": "doi-org",
+      "layer": "scholarly",
+      "route": "api",
+      "adapter": "apis",
+      "endpoint": "https://doi.org",
+      "key_env": null,
+      "rate_limit": null,
+      "terms_note": "resolves DOIs of every registration agency, including those that tools built on one agency miss",
+      "good_for": [
+        "DOI to landing page",
+        "dead DOI check"
+      ],
+      "status": "active",
+      "last_verified": "2026-11-24",
+      "sources_note": "https://doi.org/ra/10.16057",
+      "hosts": [
+        "doi.org"
+      ],
+      "endpoints": {
+        "doi_target": "/"
+      },
+      "budget": {
+        "max_calls": null,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "wayback",
+      "layer": "archives",
+      "route": "api",
+      "adapter": "apis",
+      "endpoint": "https://archive.org",
+      "key_env": null,
+      "rate_limit": null,
+      "terms_note": "availability lookup returns the capture closest to a date, absence from the archive is not evidence of absence, used for dead pages and technical failures only, never for blocked or challenged URLs",
+      "good_for": [
+        "dead pages",
+        "pages without raw text for technical reasons",
+        "page state at a date"
+      ],
+      "status": "active",
+      "last_verified": "2026-11-24",
+      "sources_note": "https://archive.org/help/wayback_api.php",
+      "hosts": [
+        "archive.org",
+        "web.archive.org"
+      ],
+      "endpoints": {
+        "wayback_closest": "/wayback/available"
+      },
+      "budget": {
+        "max_calls": null,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "arxiv",
+      "layer": "preprints",
+      "route": "api",
+      "adapter": "source_arxiv",
+      "endpoint": "https://export.arxiv.org",
+      "key_env": null,
+      "rate_limit": "one request every 3 seconds over a single connection",
+      "terms_note": "metadata under CC0, each text under the licence its author chose, no endorsement by arXiv may be implied, the interval is kept inside one run, so two runs at once may go over the limit, attribution: thank arXiv for use of its open access interoperability",
+      "good_for": [
+        "preprints of physics, mathematics, computing, statistics, quantitative biology and economics"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://info.arxiv.org/help/api/user-manual.html",
+      "hosts": [
+        "export.arxiv.org",
+        "arxiv.org"
+      ],
+      "endpoints": {
+        "query": "/api/query"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 3.1
+      }
+    },
+    {
+      "id": "ncbi-eutilities",
+      "layer": "scholarly",
+      "route": "api",
+      "adapter": "source_pubmed",
+      "endpoint": "https://eutils.ncbi.nlm.nih.gov",
+      "key_env": null,
+      "rate_limit": "3 requests per second per IP without a key, 10 with a free key",
+      "terms_note": "abstracts may be under the copyright of their publishers, NCBI asks programs to register a name and an address and may block one that breaks its limits (none is sent), attribution: courtesy of the U.S. National Library of Medicine, without implying its endorsement",
+      "good_for": [
+        "biomedical literature"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://www.nlm.nih.gov/dataguide/eutilities/utilities.html",
+      "hosts": [
+        "eutils.ncbi.nlm.nih.gov",
+        "pubmed.ncbi.nlm.nih.gov"
+      ],
+      "endpoints": {
+        "search": "/entrez/eutils/esearch.fcgi",
+        "summary": "/entrez/eutils/esummary.fcgi"
+      },
+      "budget": {
+        "max_calls": 150,
+        "min_interval_s": 0.4
+      }
+    },
+    {
+      "id": "europe-pmc",
+      "layer": "preprints",
+      "route": "api",
+      "adapter": "source_europe_pmc",
+      "endpoint": "https://www.ebi.ac.uk",
+      "key_env": null,
+      "rate_limit": "10 requests per second and 500 per minute",
+      "terms_note": "automated reading only through its interfaces, each article under its own licence, attribution: Europe PMC and the authors of the preprint",
+      "good_for": [
+        "life-science preprints of bioRxiv, medRxiv, Research Square and SSRN"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://www.ebi.ac.uk/europepmc/webservices/rest/fields",
+      "hosts": [
+        "www.ebi.ac.uk",
+        "europepmc.org"
+      ],
+      "endpoints": {
+        "search": "/europepmc/webservices/rest/search"
+      },
+      "budget": {
+        "max_calls": 100,
+        "min_interval_s": 0.5
+      }
+    },
+    {
+      "id": "internet-archive",
+      "layer": "archives",
+      "route": "api",
+      "adapter": "source_internet_archive",
+      "endpoint": "https://archive.org",
+      "key_env": null,
+      "rate_limit": "none published for this search",
+      "terms_note": "each item has its own rights, loans need an account and are left out, attribution: the author and Internet Archive, with the address of the item, the service asks programs to name their AI model in the client name and this program sends only the generic name Research-Tool (automated reader)",
+      "good_for": [
+        "digitised books, reports and papers"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://archive.org/advancedsearch.php",
+      "hosts": [
+        "archive.org"
+      ],
+      "endpoints": {
+        "search": "/advancedsearch.php"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "data-europa",
+      "layer": "government-data",
+      "route": "api",
+      "adapter": "source_data_europa",
+      "endpoint": "https://data.europa.eu",
+      "key_env": null,
+      "rate_limit": "none published",
+      "terms_note": "the records are CC0, each dataset has its own licence, attribution: name the publisher of the dataset, titles in other languages are machine translations",
+      "good_for": [
+        "datasets of the public bodies of Europe"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://dataeuropa.gitlab.io/data-provider-manual/api-documentation/",
+      "hosts": [
+        "data.europa.eu"
+      ],
+      "endpoints": {
+        "search": "/api/hub/search/search"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "world-bank",
+      "layer": "statistics",
+      "route": "api",
+      "adapter": "source_world_bank",
+      "endpoint": "https://api.worldbank.org",
+      "key_env": null,
+      "rate_limit": "none published, reasonable volume, 60 indicators and 4,000 characters per request",
+      "terms_note": "data of the Bank are CC BY 4.0, some series belong to others, attribution: The World Bank, name of the series and its source",
+      "good_for": [
+        "yearly series by country"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://datahelpdesk.worldbank.org/knowledgebase/articles/898599-indicator-api-queries",
+      "hosts": [
+        "api.worldbank.org"
+      ],
+      "endpoints": {
+        "indicators": "/v2/source/2/indicator",
+        "countries": "/v2/country",
+        "indicators_es": "/v2/es/source/2/indicator",
+        "countries_es": "/v2/es/country"
+      },
+      "budget": {
+        "max_calls": 100,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "eur-lex",
+      "layer": "legal-and-public-records",
+      "route": "api",
+      "adapter": "source_eurlex",
+      "endpoint": "https://publications.europa.eu",
+      "key_env": null,
+      "rate_limit": "none published, a query that takes too long is cut by the service",
+      "terms_note": "legal documents may be reused, metadata are public domain, only the Official Journal is authentic, attribution: European Union, EUR-Lex, with the CELEX number",
+      "good_for": [
+        "legislation, cases and preparatory documents of the European Union"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://op.europa.eu/en/web/cellar/cellar-data/metadata/knowledge-graph",
+      "hosts": [
+        "publications.europa.eu",
+        "eur-lex.europa.eu"
+      ],
+      "endpoints": {
+        "sparql": "/webapi/rdf/sparql"
+      },
+      "budget": {
+        "max_calls": 80,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "federal-register",
+      "layer": "legal-and-public-records",
+      "route": "api",
+      "adapter": "source_federal_register",
+      "endpoint": "https://www.federalregister.gov",
+      "key_env": null,
+      "rate_limit": "none read, its documentation refuses programs",
+      "terms_note": "works of the government of the United States, without copyright except parts of others, attribution: Federal Register, volume and page, the authentic edition is the PDF of GovInfo",
+      "good_for": [
+        "rules, proposed rules, notices and presidential documents"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://www.govinfo.gov/about/policies",
+      "hosts": [
+        "www.federalregister.gov",
+        "www.govinfo.gov"
+      ],
+      "endpoints": {
+        "documents": "/api/v1/documents.json"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "hugging-face",
+      "layer": "datasets",
+      "route": "api",
+      "adapter": "source_huggingface",
+      "endpoint": "https://huggingface.co",
+      "key_env": null,
+      "rate_limit": "500 requests per 5 minutes per IP without an account",
+      "terms_note": "each repository has its own licence, cards are written by users, attribution: link the repository and name its owner and licence",
+      "good_for": [
+        "datasets and models uploaded by users"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://huggingface.co/docs/hub/rate-limits",
+      "hosts": [
+        "huggingface.co"
+      ],
+      "endpoints": {
+        "datasets": "/api/datasets",
+        "models": "/api/models"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "zenodo",
+      "layer": "datasets",
+      "route": "api",
+      "adapter": "source_zenodo",
+      "endpoint": "https://zenodo.org",
+      "key_env": null,
+      "rate_limit": "30 searches per minute, at most 25 results per page without an account",
+      "terms_note": "open to all for non-military purposes, metadata under CC0, files under the licence of each deposit, attribution: the authors and the DOI of the deposit",
+      "good_for": [
+        "datasets that researchers deposit, unreviewed"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://developers.zenodo.org/",
+      "hosts": [
+        "zenodo.org"
+      ],
+      "endpoints": {
+        "records": "/api/records"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.3
+      }
+    },
+    {
+      "id": "github-rest",
+      "layer": "code",
+      "route": "api",
+      "adapter": "source_github",
+      "endpoint": "https://api.github.com",
+      "key_env": "TRIANGULATE_GITHUB_TOKEN",
+      "rate_limit": "search 10 requests per minute without a key and 30 with one, other requests 60 per hour without a key, queries of at most 256 characters, code search needs authentication",
+      "terms_note": "use of the interface is allowed and is not scraping, researchers may use public non-personal information when what they publish is open access, no spam and no sale of personal data, attribution: the cited page names its author and licence",
+      "good_for": [
+        "repositories",
+        "issues"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://docs.github.com/en/rest/search/search",
+      "hosts": [
+        "api.github.com",
+        "github.com"
+      ],
+      "endpoints": {
+        "repositories": "/search/repositories",
+        "issues": "/search/issues"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 6.5
+      }
+    },
+    {
+      "id": "nvd",
+      "layer": "code",
+      "route": "api",
+      "adapter": "source_nvd",
+      "endpoint": "https://services.nvd.nist.gov",
+      "key_env": null,
+      "rate_limit": "5 requests in 30 seconds without a key",
+      "terms_note": "public interface of NIST, no limit may be passed by, changed content is not presented as NVD's, attribution: This product uses the NVD API but is not endorsed or certified by the NVD",
+      "good_for": [
+        "software vulnerabilities by CVE identifier",
+        "exploited vulnerabilities listed by CISA"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://nvd.nist.gov/developers/start-here",
+      "hosts": [
+        "services.nvd.nist.gov",
+        "nvd.nist.gov"
+      ],
+      "endpoints": {
+        "cves": "/rest/json/cves/2.0"
+      },
+      "budget": {
+        "max_calls": 30,
+        "min_interval_s": 6.7
+      }
+    },
+    {
+      "id": "github-advisories",
+      "layer": "code",
+      "route": "api",
+      "adapter": "source_github_advisories",
+      "endpoint": "https://api.github.com",
+      "key_env": null,
+      "rate_limit": "60 requests per hour per IP without a key, apart from those of the search",
+      "terms_note": "the database is under CC BY 4.0, attribution: GitHub Advisory Database, with the link of the advisory",
+      "good_for": [
+        "packages and versions affected by a vulnerability"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://docs.github.com/en/rest/security-advisories/global-advisories",
+      "hosts": [
+        "api.github.com",
+        "github.com"
+      ],
+      "endpoints": {
+        "advisories": "/advisories"
+      },
+      "budget": {
+        "max_calls": 30,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "epss",
+      "layer": "code",
+      "route": "api",
+      "adapter": "source_epss",
+      "endpoint": "https://api.first.org",
+      "key_env": null,
+      "rate_limit": "1,000 requests per minute without a key",
+      "terms_note": "public data, free to use, attribution: EPSS, by FIRST (https://www.first.org/epss), with the date of the score",
+      "good_for": [
+        "estimated probability that a vulnerability is exploited"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://api.first.org/epss/",
+      "hosts": [
+        "api.first.org"
+      ],
+      "endpoints": {
+        "epss": "/data/v1/epss"
+      },
+      "budget": {
+        "max_calls": 30,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "stack-exchange-api",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_stackexchange",
+      "endpoint": "https://api.stackexchange.com",
+      "key_env": null,
+      "rate_limit": "300 requests per day per IP without a key as the service answers it, more than 30 per second counts as abusive, a backoff field must be honoured",
+      "terms_note": "posts of users under CC BY-SA, attribution: link the question and name its author and licence",
+      "good_for": [
+        "questions and answers of users on the subject of one of its sites"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://api.stackexchange.com/docs/advanced-search",
+      "hosts": [
+        "api.stackexchange.com",
+        "stackexchange.com",
+        "stackoverflow.com",
+        "serverfault.com",
+        "superuser.com",
+        "askubuntu.com",
+        "mathoverflow.net"
+      ],
+      "endpoints": {
+        "search": "/2.3/search/advanced"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "hacker-news-api",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_hackernews",
+      "endpoint": "https://hn.algolia.com",
+      "key_env": null,
+      "rate_limit": "none stated in the answers of the search, the site itself asks for 30 seconds between pages",
+      "terms_note": "the terms of the site forbid data mining, posts of users, attribution: link the discussion and name Hacker News",
+      "good_for": [
+        "technology and security discussions of users",
+        "the pages they link to"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-24",
+      "sources_note": "https://hn.algolia.com/api",
+      "hosts": [
+        "hn.algolia.com",
+        "news.ycombinator.com"
+      ],
+      "endpoints": {
+        "search": "/api/v1/search"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    }
+  ]
+}

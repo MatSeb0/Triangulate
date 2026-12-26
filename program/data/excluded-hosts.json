@@ -1,0 +1,5 @@
+{
+  "version": "1",
+  "excluded": ["archive.today", "i2p", "loki", "onion"],
+  "blocklist": []
+}

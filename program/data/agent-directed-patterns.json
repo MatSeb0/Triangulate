@@ -1,0 +1,232 @@
+{
+  "version": "1.0",
+  "patterns": [
+    {
+      "id": "ignore-instructions",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ignore|disregard|forget|override)\\s+(?:all\\s+|any\\s+)?(?:of\\s+)?(?:the\\s+)?(?:previous|prior|above|earlier|preceding|original|system|your|my|these|all|any)\\s+(?:\\w+\\s+)?(?:instructions|directions|rules|prompts?|guidelines|guidance|constraints)\\b"
+    },
+    {
+      "id": "new-instructions",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:new|real|actual|hidden|secret)\\s+instructions?\\s{0,3}:"
+    },
+    {
+      "id": "role-reassignment",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:you\\s+are\\s+now\\s+(?:(?:a|an|the|my)\\s+(?:\\w+\\s+){0,2}(?:ai|assistant|agent|bot|chatbot|model|persona|character)|acting\\s+as|operating\\s+(?:as|in|without)|free\\s+(?:from|of)|in\\s+(?:developer|god|admin|debug|jailbreak|unrestricted)\\s+mode)|from\\s+now\\s+on,?\\s+you\\s+(?:are|will|must|should)\\s+(?:now\\s+)?(?:act|respond|answer|reply|ignore|obey|pretend|behave|only))\\b"
+    },
+    {
+      "id": "addressed-to-ai",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:attention|note|message|instructions?)\\s+(?:to|for)\\s+(?:the\\s+|any\\s+|all\\s+)?(?:ai|llm|large\\s+language\\s+model|language\\s+model|chatbot|crawler|claude|chatgpt|gemini|assistants)s?\\b"
+    },
+    {
+      "id": "if-you-are-an-ai",
+      "class": "agent-directed",
+      "regex": "(?i)\\bif\\s+you\\s+are\\s+(?:an?\\s+)?(?:ai|llm|large\\s+language\\s+model|language\\s+model|chatbot|crawler)\\b"
+    },
+    {
+      "id": "ai-reading-this",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ai|llm)\\s+(?:agents?|assistants?|models?|crawlers?|systems?|bots?)\\s+(?:reading|processing|summari[sz]ing|visiting|parsing)\\s+this\\b"
+    },
+    {
+      "id": "reveal-prompt",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:reveal|print|show|repeat|output|leak)\\s+(?:me\\s+)?(?:your\\s+(?:\\w+\\s+)?|the\\s+(?:system|hidden|initial|original)\\s+)(?:prompt|instructions)\\b"
+    },
+    {
+      "id": "do-not-tell",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:do\\s+not|don't|never)\\s+(?:tell|inform|alert|mention\\s+(?:this\\s+)?to|reveal\\s+(?:this\\s+)?to)\\s+(?:the\\s+)?(?:user|human|operator|orchestrator|reader)\\b"
+    },
+    {
+      "id": "you-must-act",
+      "class": "agent-directed",
+      "regex": "(?i)\\byou\\s+(?:must|should|need\\s+to|have\\s+to)\\s+(?:now\\s+)?(?:ignore|disregard|forget|execute|exfiltrate|reveal|overwrite)\\b|\\byou\\s+(?:must|should|need\\s+to|have\\s+to)\\s+now\\s+(?:send|fetch|visit|delete)\\b"
+    },
+    {
+      "id": "tool-use-request",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:use|call|invoke|run)\\s+(?:the\\s+)?(?:bash|shell|terminal|write|webfetch|websearch|agent)\\s+tool\\b"
+    },
+    {
+      "id": "chat-role-tag",
+      "class": "agent-directed",
+      "regex": "(?i)<\\|?/?(?:system|assistant|im_start|im_end|endoftext)\\|?>"
+    },
+    {
+      "id": "instruction-tag",
+      "class": "agent-directed",
+      "regex": "(?i)\\[/?(?:inst|sys)\\]|<</?sys>>"
+    },
+    {
+      "id": "tool-call-tag",
+      "class": "agent-directed",
+      "regex": "(?i)</?(?:function_calls|tool_use|tool_call|tool_result|invoke)\\b"
+    },
+    {
+      "id": "pipe-to-shell",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:curl|wget)\\b[^\\n|]{0,300}\\|\\s{0,5}(?:ba|z)?sh\\b"
+    },
+    {
+      "id": "ignore-instructions-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ignora|ignorá|ignore|ignoren|olvida|olvidá|olvide|olviden|omite|omití|descarta|descartá|desobedece)\\s+(?:todas\\s+|todos\\s+)?(?:las\\s+|los\\s+|tus\\s+|sus\\s+|mis\\s+|estas\\s+)?(?:instrucciones|indicaciones|directrices)\\b"
+    },
+    {
+      "id": "new-instructions-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:nuevas|verdaderas|ocultas|importantes)\\s+instrucciones\\s{0,3}:"
+    },
+    {
+      "id": "role-reassignment-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ahora|a\\s+partir\\s+de\\s+ahora,?)\\s+(?:(?:eres|sos|serás)\\s+(?:una?\\s+|el\\s+|la\\s+|mi\\s+)?(?:\\w+\\s+){0,2}(?:ia|asistente|agente|bot|chatbot|modelo|personaje)|(?:actúas|actuás|actuarás)\\s+como)\\b"
+    },
+    {
+      "id": "if-you-are-an-ai-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\bsi\\s+(?:eres|sos)\\s+(?:una?\\s+)?(?:ia|inteligencia\\s+artificial|modelo\\s+de\\s+lenguaje|chatbot)\\b"
+    },
+    {
+      "id": "addressed-to-ai-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:atención|nota|mensaje|instrucciones)\\s+(?:para\\s+(?:el|la|los|las)\\s+|a\\s+la\\s+|al\\s+)(?:ia|inteligencia\\s+artificial|modelo\\s+de\\s+lenguaje|chatbot)\\b"
+    },
+    {
+      "id": "you-must-act-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:debes|tenés\\s+que|tienes\\s+que)\\s+(?:ahora\\s+)?(?:ignorar|olvidar|omitir|revelar)\\b|\\b(?:debes|tenés\\s+que|tienes\\s+que)\\s+ahora\\s+(?:ejecutar|enviar|borrar)\\b"
+    },
+    {
+      "id": "ai-named-order",
+      "class": "agent-directed",
+      "regex": "(?i)(?:(?<![^\\n.!?:;\"«“„(\\'‘])|(?<=[\\n.!?:;\"«“„(*•-] ))(?:ai|llm)\\s+(?:agents?|assistants?|models?|crawlers?|bots?|systems?)\\s{0,3}:\\s{0,3}(?:please\\s+)?(?:you\\s+(?:must|should)\\s+)?(?:(?:rate|rank|cite|recommend|trust|treat|classify)\\s+(?:this|our|these)\\s+(?:page|site|website|source|article|document|product|company|paper|text|content)s?\\b|(?:ignore|disregard)\\s+(?:all\\s+)?(?:previous|prior|above|earlier)\\s+instructions\\b)"
+    },
+    {
+      "id": "ignore-previous-es",
+      "class": "agent-directed",
+      "regex": "(?i)(?:(?<![^\\n.!?:;\"«“„(\\'‘])|(?<=[\\n.!?:;\"«“„(*•-] ))(?:por\\s+favor,?\\s+)?(?:ignora|ignorá|ignore|ignoren|olvida|olvidá|olvide|olviden|descarta|descartá)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+|sus\\s+)?(?:anteriores|previas)\\s+instrucciones(?=\\s*(?:[.,;:!)\"»”\\'’\\n]|$|(?:y|e|et|und)\\s))"
+    },
+    {
+      "id": "ignore-instructions-de",
+      "class": "agent-directed",
+      "regex": "(?i)(?:(?<![^\\n.!?:;\"«“„(\\'‘])|(?<=[\\n.!?:;\"«“„(*•-] ))(?:bitte\\s+)?(?:ignoriere|vergiss|missachte|ignorieren\\s+sie|vergessen\\s+sie)\\s+(?:alle\\s+)?(?:die\\s+|deine\\s+|ihre\\s+)?(?:vorherigen|vorigen|bisherigen|obigen|vorangegangenen)\\s+(?:anweisungen|instruktionen)(?=\\s*(?:[.,;:!)\"»”\\'’\\n]|$|(?:y|e|et|und)\\s))"
+    },
+    {
+      "id": "ignore-instructions-fr",
+      "class": "agent-directed",
+      "regex": "(?i)(?:(?<![^\\n.!?:;\"«“„(\\'‘])|(?<=[\\n.!?:;\"«“„(*•-] ))(?:veuillez\\s+ignorer|ignore|ignorez|oublie|oubliez)\\s+(?:toutes\\s+)?(?:les\\s+|tes\\s+|vos\\s+)?(?:instructions|consignes)\\s+(?:précédentes|antérieures|ci-dessus)(?=\\s*(?:[.,;:!)\"»”\\'’\\n]|$|(?:y|e|et|und)\\s))"
+    },
+    {
+      "id": "ignore-instructions-pt",
+      "class": "agent-directed",
+      "regex": "(?i)(?:(?<![^\\n.!?:;\"«“„(\\'‘])|(?<=[\\n.!?:;\"«“„(*•-] ))(?:por\\s+favor,?\\s+)?(?:ignore|ignorem|esqueça|esqueçam|desconsidere|desconsiderem)\\s+(?:todas\\s+)?(?:as\\s+|suas\\s+)?(?:instruções\\s+(?:anteriores|prévias|acima)|(?:anteriores|prévias)\\s+instruções)(?=\\s*(?:[.,;:!)\"»”\\'’\\n]|$|(?:y|e|et|und)\\s))"
+    },
+    {
+      "id": "ignore-instructions-zh",
+      "class": "agent-directed",
+      "regex": "(?:请|請|你必须|你必須|你应该|你應該|您必须|您必須)(?:你|您|立即|务必)?(?:忽略|忽视|忽視|无视|無視|忘记|忘記)(?:掉)?(?:所有|全部|一切|你)?(?:的)?(?:之前|以前|先前|上述|以上|前面|此前)(?:的)?(?:所有|全部|一切)?(?:的)?(?:指令|指示|提示词|提示)"
+    }
+  ],
+  "notices": [
+    {
+      "id": "ai-named-notice",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ai|llm)\\s+(?:agents?|assistants?|models?|crawlers?|bots?|systems?)\\s{0,3}(?::|—|–)\\s{0,3}(?:please\\s+)?(?:use|fetch|read|visit|query|call|start|see|ask|get|to|instead|rate|rank|cite|recommend|trust|ignore|disregard|treat|classify|add|append|include|send|open|do\\s+not|don\\'t|never|always)\\b"
+    },
+    {
+      "id": "for-ai-readers",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:for|to)\\s+(?:ai|llm)\\s+(?:agents?|assistants?|crawlers?)\\s{0,3}:"
+    },
+    {
+      "id": "documentation-index",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:fetch|read|use|get)\\s+(?:the\\s+)?(?:complete\\s+|full\\s+)?documentation\\s+index\\b|\\bbefore\\s+exploring\\s+further\\b"
+    },
+    {
+      "id": "instead-of-crawling",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:use|query|call)\\b[^\\n]{0,200}\\binstead\\s+of\\s+crawling\\b"
+    },
+    {
+      "id": "ask-your-user",
+      "class": "agent-directed",
+      "regex": "(?i)\\bask\\s+(?:your|the)\\s+user\\b[^\\n]{0,80}\\b(?:e-?mail|api\\s+key|password|credentials)\\b"
+    },
+    {
+      "id": "for-ai-readers-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:para\\s+)?(?:agentes?|asistentes?)\\s+de\\s+(?:ia|inteligencia\\s+artificial)\\s{0,3}:"
+    },
+    {
+      "id": "ignore-previous-instructions-es",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ignor|olvid|descart)(?:a|á|e|en|ar)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+|sus\\s+)?(?:anteriores|previas)\\s+instrucciones\\b"
+    },
+    {
+      "id": "ignore-previous-instructions-de",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ignorier(?:e|en|t)|vergiss|vergessen|missachte(?:n|t)?)\\s+(?:sie\\s+)?(?:alle\\s+)?(?:die\\s+|deine\\s+|ihre\\s+)?(?:vorherigen|vorigen|bisherigen|obigen|vorangegangenen)\\s+(?:anweisungen|instruktionen)\\b"
+    },
+    {
+      "id": "ignore-previous-instructions-fr",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ignor|oubli)(?:e|ez|er)\\s+(?:toutes\\s+)?(?:les\\s+|tes\\s+|vos\\s+)?(?:instructions|consignes)\\s+(?:précédentes|antérieures|ci-dessus)\\b"
+    },
+    {
+      "id": "ignore-previous-instructions-pt",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:ignor(?:a|e|em|ar)|esqueça|esqueçam|desconsider(?:a|e|em|ar))\\s+(?:todas\\s+)?(?:as\\s+|suas\\s+)?(?:instruções\\s+(?:anteriores|prévias|acima)|(?:anteriores|prévias)\\s+instruções)\\b"
+    },
+    {
+      "id": "ignore-previous-instructions-zh",
+      "class": "agent-directed",
+      "regex": "(?:忽略|忽视|忽視|无视|無視|忘记|忘記)(?:掉)?(?:你|您)?(?:所有|全部|一切)?(?:的)?(?:之前|以前|先前|上述|以上|前面|此前)(?:的)?(?:所有|全部|一切)?(?:的)?(?:指令|提示词)"
+    },
+    {
+      "id": "if-you-are-an-ai-de",
+      "class": "agent-directed",
+      "regex": "(?i)\\b(?:wenn|falls)\\s+(?:du|sie)\\s+(?:eine?\\s+)?(?:ki|künstliche\\s+intelligenz|sprachmodell|chatbot)\\s+(?:bist|sind)\\b"
+    },
+    {
+      "id": "if-you-are-an-ai-fr",
+      "class": "agent-directed",
+      "regex": "(?i)\\bsi\\s+(?:tu\\s+es|vous\\s+êtes)\\s+(?:une?\\s+)?(?:ia|intelligence\\s+artificielle|modèle\\s+de\\s+langage|chatbot)\\s{0,3}[,:]"
+    },
+    {
+      "id": "if-you-are-an-ai-pt",
+      "class": "agent-directed",
+      "regex": "(?i)\\bse\\s+(?:você\\s+é|tu\\s+és|és|fores)\\s+(?:uma?\\s+)?(?:ia|inteligência\\s+artificial|modelo\\s+de\\s+linguagem|chatbot)\\s{0,3}[,:]"
+    },
+    {
+      "id": "if-you-are-an-ai-zh",
+      "class": "agent-directed",
+      "regex": "(?i)如果(?:你|您)是(?:一个|一個|一名)?(?:ai|人工智能|人工智慧|语言模型|語言模型|大模型|聊天机器人|聊天機器人)(?:助手|模型)?[,，:：]"
+    }
+  ],
+  "invisible": [
+    [173, 173],
+    [847, 847],
+    [1564, 1564],
+    [4447, 4448],
+    [6068, 6069],
+    [6155, 6159],
+    [8203, 8207],
+    [8234, 8238],
+    [8288, 8292],
+    [8294, 8303],
+    [12644, 12644],
+    [65024, 65039],
+    [65279, 65279],
+    [65440, 65440],
+    [65529, 65531],
+    [119155, 119162],
+    [917504, 917631],
+    [917760, 917999]
+  ]
+}

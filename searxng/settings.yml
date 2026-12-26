@@ -1,0 +1,73 @@
+# Local SearXNG. Only the engine under keep_only and the one defined at the end are loaded.
+use_default_settings:
+  engines:
+    keep_only:
+      # a small general index
+      - mwmbl
+      # "openaire" is defined below; it is not one of the defaults
+
+general:
+  debug: false
+  instance_name: "local search"
+  enable_metrics: false
+  open_metrics: ""
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  favicon_resolver: ""
+  default_lang: "all"
+  formats: [html, json]
+  # any other failure (time-out, dropped connection, 5xx)
+  ban_time_on_fail: 600
+  max_ban_time_on_fail: 86400
+  # seconds; 30 days after a refusal, 1 day after "too many requests"
+  suspended_times:
+    SearxEngineAccessDenied: 2592000
+    SearxEngineCaptcha: 2592000
+    SearxEngineTooManyRequests: 86400
+    cf_SearxEngineCaptcha: 2592000
+    cf_SearxEngineAccessDenied: 2592000
+    recaptcha_SearxEngineCaptcha: 2592000
+
+server:
+  bind_address: "127.0.0.1"
+  port: 8888
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  # secret_key is not here: start.py passes it from run/secret (mode 0600)
+
+outgoing:
+  request_timeout: 8.0
+  max_request_timeout: 10.0
+  retries: 0
+  pool_connections: 10
+  using_tor_proxy: false
+
+# no plugins: one of them downloads a rule list from third parties at start
+plugins: {}
+
+engines:
+  - name: mwmbl
+    disabled: false
+  # The two OpenAIRE engines that ship with SearXNG use an interface whose
+  # documentation says it was to be phased out on 2026-05-31. This is its successor.
+  - name: openaire
+    engine: json_engine
+    shortcut: oag
+    categories: [science]
+    paging: true
+    search_url: "https://api.openaire.eu/graph/v3/research-products?search={query}&page={pageno}&pageSize=10"
+    results_query: results
+    url_query: instances/urls/0
+    title_query: mainTitle
+    content_query: descriptions/0
+    content_html_to_text: true
+    disabled: false
+    about:
+      website: https://graph.openaire.eu
+      official_api_documentation: https://graph.openaire.eu/docs/apis/graph-api/
+      use_official_api: true
+      require_api_key: false
+      results: JSON

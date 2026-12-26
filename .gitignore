@@ -1,0 +1,24 @@
+# Researches and what they keep
+runs/
+triangulate-research/
+tmp/
+events.jsonl
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Keys and environments
+.env
+.env.*
+*.key
+*.pem
+
+# The local search service, when it is installed here
+searxng/src/
+searxng/run/
+
+# Settings of one computer
+.claude/settings.local.json

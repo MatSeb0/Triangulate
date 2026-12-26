@@ -1,0 +1,57 @@
+{
+  "meta": {
+    "count": 4,
+    "db_response_time_ms": 12,
+    "page": 1,
+    "per_page": 10,
+    "next_cursor": "IlsxLCAnaHR0cHM6Ly9vcGVuYWxleC5vcmcvVzEwMCdd="
+  },
+  "results": [
+    {
+      "id": "https://openalex.org/W100",
+      "doi": "https://doi.org/10.5555/Seed.One",
+      "title": "An invented study of widget durability",
+      "display_name": "An invented study of widget durability",
+      "publication_year": 2025,
+      "type": "article",
+      "ids": {"openalex": "https://openalex.org/W100", "doi": "https://doi.org/10.5555/seed.one"},
+      "primary_location": {"landing_page_url": "https://journal.example.org/articles/seed-one?utm_source=feed", "source": {"display_name": "Invented Journal"}},
+      "is_retracted": false,
+      "referenced_works": ["https://openalex.org/W201", "https://openalex.org/W202", "https://openalex.org/W201", "not-an-id"],
+      "cited_by_count": 42
+    },
+    {
+      "id": "https://openalex.org/W101",
+      "doi": "https://doi.org/10.48550/arXiv.2401.01234",
+      "title": "A preprint about invented widgets",
+      "publication_year": 2024,
+      "type": "preprint",
+      "primary_location": {"landing_page_url": "https://arxiv.org/abs/2401.01234v2"},
+      "is_retracted": false,
+      "referenced_works": [],
+      "cited_by_count": 3
+    },
+    {
+      "id": "https://openalex.org/W102",
+      "doi": null,
+      "title": null,
+      "display_name": "A report found only on its landing page",
+      "publication_year": 2023,
+      "type": "report",
+      "primary_location": {"landing_page_url": "https://reports.example.test/widgets/2023"},
+      "is_retracted": true,
+      "cited_by_count": 0
+    },
+    {
+      "id": "https://openalex.org/W103",
+      "doi": "https://doi.org/10.5555/seed.one",
+      "title": "The same work listed twice",
+      "publication_year": 2025,
+      "type": "article"
+    },
+    {
+      "doi": "https://doi.org/10.5555/no-id",
+      "title": "A result without an OpenAlex ID"
+    }
+  ]
+}
