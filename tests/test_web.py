@@ -40,7 +40,7 @@ from sources import (test_source_arxiv, test_source_data_europa, test_source_eur
 HTML = (("Content-Type", "text/html; charset=utf-8"),)
 SITE = "https://news.example.org"
 ARCHIVE = "https://archive.org/wayback/available"
-NAME = "Research-Tool/1.0.0 (automated reader)"
+NAME = "Research-Tool/1.0.1 (automated reader)"
 
 
 def fixture(folder: str, name: str) -> bytes:

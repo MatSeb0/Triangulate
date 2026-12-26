@@ -1,6 +1,6 @@
 # Triangulate
 
-Version 1.0.0. Triangulate answers one question with research on the web. It reads the pages itself, gives a link beside each fact, and then a program checks the links and the quotes in its list of sources.
+Version 1.0.1. Triangulate answers one question with research on the web. It reads the pages itself, gives a link beside each fact, and then a program checks the links and the quotes in its list of sources.
 
 You write a question in a text file. Claude searches, reads and writes the answer. You get the answer and a record of what was checked.
 
@@ -125,7 +125,7 @@ A key goes only to its own service.
 
 - Your request, the pages that are read and the answer go to Anthropic, as in any session of Claude Code.
 - The words of the searches go to Claude's web search and to the sources. They come from your question: do not write in it what must stay secret. The agents are told not to put data of your request into an address, but no program can guarantee it.
-- Each site that is opened sees your internet address and the name `Research-Tool/1.0.0 (automated reader)`. Your name and mail are not sent.
+- Each site that is opened sees your internet address and the name `Research-Tool/1.0.1 (automated reader)`. Your name and mail are not sent.
 - Everything read stays in your computer: in the folder of the research, and in the copy of each session that Claude Code keeps under `~/.claude/projects/`. If you delete the research, delete that too. It holds texts of others: do not publish it whole.
 
 ## The rule on blocks
