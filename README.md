@@ -27,7 +27,7 @@ It does not:
 - **Claude Code**, the command `claude`, version 2.1.299 or later, with your session started in it. Tried with 2.1.358. The program uses a setting that older versions ignore: with it, a file name written after `@`, in a page or in your request, is only text, and that file is not added to what Claude reads. The program uses the model `claude-opus-5-6`, so your account must have it.
 - **`pdftotext`**, to read PDF files. Without it the rest works, and PDF files are told as not read.
 
-No container or sandbox is used. The agents are limited by Claude Code's own permissions and by a hook (`program/guard.py`): they can search the web, launch helpers and run `program/web.py`, and nothing else.
+The program does not run in a container. Only `pdftotext` runs in a sandbox of its own, when the system has `bwrap`. The agents are limited by Claude Code's own permissions and by a hook (`program/guard.py`): they can search the web, launch helpers and run `program/web.py`, and nothing else.
 
 ## Install
 
@@ -58,7 +58,7 @@ Then:
 
 **For an answer in another language, ask for it in the request** ("Answer in Portuguese"), and add `--language pt`: that option (`en`, `es`, `pt` or `fr`) is only for the few notices that the program itself adds.
 
-It takes 15 minutes or more. Ctrl+C stops it. If it stops, or your usage limit is reached, the same command goes on from where it was. If you change the request, the same command begins a new research. `--folder <folder>` keeps the research in another place: a new or an empty folder, outside this one. Do not give a folder that you use for something else: the program writes rules there that would also bind your own sessions of Claude Code, so it refuses it.
+It takes from about 7 to 20 minutes, or more. Ctrl+C stops it. If it stops, or your usage limit is reached, the same command goes on from where it was. If you change the request, the same command begins a new research. `--folder <folder>` keeps the research in another place: a new or an empty folder, outside this one. Do not give a folder that you use for something else: the program writes rules there that would also bind your own sessions of Claude Code, so it refuses it.
 
 ## Where the answer is
 
@@ -76,7 +76,7 @@ How to read `checks.md`:
 - **Links** and **Quotes of the list of sources compared**: how much the check could see. If it says that no list of sources was recognised, no quote was checked.
 - **NOT DONE** names a step that failed; the last lines on the screen name it too. The answer was delivered without it. If the last check did not run, the same command tries it again, without cost.
 - **Places that failed, and what the author did**: links or quotes that the check rejected, and their repair.
-- **Changes made by the program**: what it had to mark. "(I could not open this page)" after a link means that nobody could check it; "(quote withdrawn: not on the page)" means that the quote was not there, or only in a folded part of the page. Trust those places less.
+- **Changes made by the program**: what it had to mark or correct. A quote that is nearly that of the page is replaced by the page's own words. "(I could not open this page)" after a link means that nobody could check it; "(quote withdrawn: not on the page)" means that the quote was not there, or only in a folded part of the page. Trust those places less.
 - **Cited addresses that the author did not read with the program**: the check opened them afterwards. The author may have known them only from a search.
 - **Note**: among others, images and tags that the program took out of the answer, because a viewer would load them by itself.
 - **Pages that could not be read**: sites that refused. What they say may be missing from the answer.
@@ -98,7 +98,7 @@ How to read `checks.md`:
 
 ## What it costs
 
-There is no limit of money: only of time for each step. Two researches of the simple mode, on a wide question, cost **about 13 and 28 USD** at the list prices of the model, in 14 to 20 minutes. Two is too few to promise yours. With a subscription you do not pay that amount: it uses up part of your plan's allowance. `--review` costs more: the estimate is 14 to 45 USD, not measured. The cost of each research is at the end of its `checks.md`.
+There is no limit of money: only of time for each step. Three researches of the simple mode, on wide questions, cost **about 3, 13 and 28 USD** at the list prices of the model, in 7 to 20 minutes. Three are too few to promise yours. With a subscription you do not pay that amount: it uses up part of your plan's allowance. `--review` costs more: the estimate is 14 to 45 USD, not measured. The cost of each research is at the end of its `checks.md`.
 
 ## Optional keys
 
@@ -136,7 +136,7 @@ What is open is read, and each page is asked for once, at a slow pace. **What is
 
 | | How it works | Tried |
 |---|---|---|
-| **Claude** (Claude Code) | whole: `triangulate.py` starts Claude, checks, repairs and records | yes, with real researches; this version, only with a false Claude |
+| **Claude** (Claude Code) | whole: `triangulate.py` starts Claude, checks, repairs and records | yes, with real researches; this version, with one of the simple mode. `--review` was not tried with it |
 | **ChatGPT** (Codex) | by hand: the assistant follows the same method with the commands of `program/web.py` | **no.** Only the commands, in a shell and without network |
 | **Gemini** (Gemini CLI) | the same, by hand | **no.** Only the commands, in the same way |
 

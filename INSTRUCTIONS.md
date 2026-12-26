@@ -15,7 +15,7 @@ The program starts `claude` by itself, so do not research the question yourself.
 
 1. Write the person's question, whole and in their words, in a text file outside this folder. If it is not clear what they need or what they will decide with it, ask first. The question must also say in which language the answer is wanted ("Answer in Spanish"): if it does not, ask, and add it.
 2. Tell them what it may cost (README.md, "What it costs") and wait for their yes.
-3. Run it, in the background if you can, since it takes 15 minutes or more:
+3. Run it, in the background if you can, since it takes from about 7 to 20 minutes, or more:
    `python3 triangulate.py go --request <file> --language <en, es, pt or fr>`
    Add `--review` only if they ask for it.
 4. If it stops, the same command goes on. When it ends, it prints where `report.md` is. Give the person that answer without changing it, and tell them what `checks.md`, beside it, says that failed or could not be read.
