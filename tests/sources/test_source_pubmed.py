@@ -47,6 +47,14 @@ class TestPubMed(SourceCase):
         result = self.ask("coral reef counts")
         self.assertEqual((result.outcome, [one["title"] for one in result.items]), ("ok", ["Coral reef two", "Coral reef counts"]))
 
+    def test_a_study_that_is_free_whole_says_where(self):
+        self.answer("search", {"esearchresult": {"idlist": ["1", "2"]}})
+        ids = lambda value: [{"idtype": "pubmed", "value": "1"}, {"idtype": "pmc", "value": value}]  # noqa: E731
+        self.answer("summary", {"result": {"1": row("Coral reef counts", articleids=ids("PMC7654000")), "2": row("Counts of coral reef", articleids=ids("x/../1"))}})
+        self.assertEqual([one["description"] for one in self.ask("coral reef counts").items], [
+            "the whole study is free: https://pmc.ncbi.nlm.nih.gov/articles/PMC7654000/, Journal Article, Systematic Review, Reef J",
+            "Journal Article, Systematic Review, Reef J"])
+
     def test_nothing_found_asks_for_no_titles(self):
         self.answer("search", {"esearchresult": {"idlist": []}})
         result = self.ask("coral reef counts divers")

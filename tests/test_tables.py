@@ -494,7 +494,7 @@ class Command(TableCase):
                 url = self.add("/f%d.csv" % status, b"No", status=status)
                 for _ in range(2):
                     self.assertTrue(self.table(url).startswith("blocked"))
-                    self.assertIn("no copy, mirror, archive", self.table(url))
+                    self.assertIn(web.LEAVE_IT, self.table(url))
                 self.assertEqual(self.open(url)["state"], "blocked")           # nor by the other command
                 before = len(self.t.requests)
                 self.assertTrue(self.table("https://web.archive.org/web/2024/" + url).startswith("blocked"))
@@ -649,15 +649,12 @@ class InTheAnswer(TableCase):
         self.assertEqual([c["kind"] for c in got["changes"]], ["quote-withdrawn"])     # and it protects no invented quote
         self.assertEqual(answer.undo(got["text"], got["changes"]), text)
 
-    def test_the_packet_of_the_checker(self):
-        pages = answer.Pages(self.run_folder)
-        packet, = answer.packets(answer.statements(self.text, pages), self.text, pages)
-        saved = web.Store(self.run_folder).table_json("results/%s.json" % self.name)
-        for words in ("(page: ok)", self.name, "with: " + saved["command"], "2025 | 2010.25"):
-            self.assertIn(words, packet)
-        self.assertNotIn("Quote given", packet)
-        self.assertIn('says of it: - table %s: sum of "tons_moved of all the' % self.name, packet)
-        self.assertIn("decimal mark: comma", packet)
+    def test_the_checker_of_facts_is_shown_how_it_was_counted(self):
+        got = answer.counted_text(self.text, answer.Pages(self.run_folder))
+        for said in (self.name + ", in " + self.url, "Command: ", "tons_moved", "2010.25"):
+            self.assertIn(said, got)
+        self.assertEqual(answer.counted_text(self.text.replace(self.name, "T-00000000"), answer.Pages(self.run_folder)), "None.")
+        self.assertEqual(answer.counted_text("One.", answer.Pages(self.run_folder)), "None.")
 
     def test_two_tables_are_not_copies(self):
         other = self.add("/others.csv", FREIGHT + b"2026;Acme;RAIL;1\n", headers=CSV)

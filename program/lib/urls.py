@@ -23,10 +23,12 @@ TRACKING_PREFIX = "utm_"
 # A part of an address, after its bar, that names a login, a subscription or a payment. A word that is common in the
 # address of an article counts only when it is the whole part.
 LOGIN_PART = re.compile(
-    r"/(?:(?:[a-z0-9]+[-_.])*(?:log-?in|log-?on|sign-?in|sign-?up|sso|oauth2?|paywall)(?:[-_.][a-z0-9]+)*"
-    r"|(?:auth|authorize|identity|idp|saml2?|cas|passport|accounts?|my-?account|register|registration|members?"
+    r"/(?:(?:[a-z0-9]+[-_.])*(?:log[-_]?in|log[-_]?on|sign[-_]?in|sign[-_]?up|sso|oauth2?|paywall)(?:[-_.][a-z0-9]+)*"
+    r"|(?:auth|authorize|authenticate|authn|adfs|einloggen|entrar|identity|idp|saml2?|cas|passport|accounts?|my-?account|register|registration|members?"
     r"|subscribe|subscribers?|subscriptions?|suscri[a-z]*|ingresar|acceso|iniciar-sesion|assine|connexion|abonnement|abo"
     r"|anmeld[a-z]*|registrieren|denglu)(?:[.][a-z]{2,5})?)(?=/|\Z)")
+# A part that says a login and nothing else: /login, and neither /login-security-guide nor /account.
+LOGIN_NAME = re.compile(r"(?:(?:wp-)?(?:log|sign)[-_]?(?:in|on)|iniciar-sesion|denglu)(?:[.][a-z]{2,5})?\Z")
 
 # Second-level labels that, under a two-letter top level, belong to the registrable part of a host.
 # The second line holds the ones countries keep for public bodies besides gov.
@@ -367,10 +369,11 @@ def site(host_name: str) -> str:
     return ".".join(labels[-2:])
 
 
-# Anonymity-network names that are excluded as labels: a listed one matches a host that holds it as any
-# label, not only as the last, so that gateways of such a network (<address>.onion.<gateway domain>) match
-# like its own addresses.
-LABEL_NAMES = frozenset({"onion"})
+# Names that are excluded as labels: a listed one matches a host that holds it as any label, not only as the
+# last. So the gateways of an anonymity network (<address>.onion.<gateway domain>) match like its own addresses,
+# and a pirate site, or a front that anybody may run to show a network without its login, does under whatever ending.
+LABEL_NAMES = frozenset({"onion", "sci-hub", "libgen", "annas-archive", "z-lib", "z-library", "1lib", "nitter", "redlib", "libreddit", "teddit",
+                         "proxitok", "invidious"})
 
 
 def in_list(host_name: str, hosts: Iterable[str]) -> bool:

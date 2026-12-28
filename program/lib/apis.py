@@ -49,6 +49,11 @@ _JSON = "application/json"
 _PAGE = "text/html,*/*;q=0.8"
 _SCHEME = "https://"
 _OPENALEX_PREFIX = "https://openalex.org/"
+# The page of a study in PubMed Central, and its record in PubMed.
+CENTRAL = "https://pmc.ncbi.nlm.nih.gov/articles/PMC%s/"
+PUBMED = "https://pubmed.ncbi.nlm.nih.gov/%s/"
+# How near an open copy is to the study as published, best first; a copy that does not say it goes last.
+VERSIONS = ("publishedVersion", "acceptedVersion", "submittedVersion")
 
 _CODE = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")
 _KIND = re.compile(r"^[a-z][a-z0-9_-]{0,59}\Z")
@@ -58,6 +63,10 @@ _DOI_FORM = re.compile(r"^10\.[0-9]{4,9}/\S+\Z")
 _STAMP14 = re.compile(r"^[0-9]{14}\Z")
 _DAY = re.compile(r"^([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?\Z")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_STUDY = {"pmid": re.compile(r"^[0-9]{1,9}\Z"), "pmcid": re.compile(r"^PMC[0-9]{1,9}\Z")}
+_PII = re.compile(r"^S[0-9]{7}[0-9X][0-9]{7}[0-9X]\Z")
+_IN_CENTRAL = re.compile(r"^https?://(?:pmc|www)\.ncbi\.nlm\.nih\.gov/(?:pmc/)?articles/(?:PMC)?([0-9]{1,9})(?:/|\Z)", re.IGNORECASE)
+_IN_PUBMED = re.compile(r"^https?://pubmed\.ncbi\.nlm\.nih\.gov/([0-9]{1,9})/?\Z")
 # Strings are removed before brackets are counted; the two branches start with different characters, and a string that
 # is never closed goes up to the end, so the pattern runs in linear time.
 _STRINGS = re.compile(r'"(?:[^"\\]|\\.)*(?:"|\\?\Z)', re.DOTALL)
@@ -425,7 +434,48 @@ def _openalex_key(entry: dict, key: bool) -> net.KeyRef | None:
                       name=OPENALEX_KEY_NAME)
 
 
-def _openalex_list(result: net.Result) -> ApiResult:
+# What a search asks of each work, and no more: whole, ten works are some megabytes.
+OPENALEX_FIELDS = ("id", "doi", "ids", "title", "display_name", "publication_year", "type", "cited_by_count", "is_retracted", "primary_location",
+                   "locations", "abstract_inverted_index")
+_COPY = {"publishedVersion": "a free copy, as published", "acceptedVersion": "a free copy of the accepted manuscript",
+         "submittedVersion": "a free copy from before peer review", "abstract": "its record with the abstract; no free copy of the whole is known"}
+MAX_ABSTRACT_WORDS, SUMMARY_CHARS = 5_000, 320
+
+
+def ending(text: object) -> str | None:
+    """The end of an abstract, where it says what was found."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = " ".join(text.split())
+    if len(text) <= SUMMARY_CHARS:
+        return text
+    text = text[-SUMMARY_CHARS:]
+    cut = text.find(" ", 0, 40)                          # some languages have no spaces between words
+    return "... " + text[cut + 1:]
+
+
+def _abstract(index: object) -> str | None:
+    """The text of an abstract that comes as {word: its places}."""
+    if not isinstance(index, dict):
+        return None
+    places = [(place, word) for word, given in index.items() if isinstance(word, str) and isinstance(given, list)
+              for place in given[:MAX_ABSTRACT_WORDS] if type(place) is int]
+    return " ".join(word for _place, word in sorted(places)[:MAX_ABSTRACT_WORDS]) or None
+
+
+def _lead(raw: dict, item: dict, fits) -> dict:
+    """The work as a lead that can be followed: its address is that of a free copy when one is known, because that of the publisher is mostly
+    closed; and what it is, how much it is cited and what it found, so that it can be chosen without being opened. fits(url) says whether a
+    researcher may open that copy."""
+    copy, version = next(((url, kind) for url, kind in _copies(raw).items() if fits(url)), (None, None))
+    about = [item["type"], "cited by %d works" % item["cited_by_count"] if item["cited_by_count"] else None,
+             _COPY.get(version, "a free copy") if copy else "no free copy is known",
+             "DOI " + item["doi"] if copy and item["doi"] else None]
+    return dict(item, url=copy or item["url"], description=", ".join(fact for fact in about if fact),
+                summary=ending(_text(_abstract(raw.get("abstract_inverted_index")), 50_000)))
+
+
+def _openalex_list(result: net.Result, fits) -> ApiResult:
     try:
         body = _parse(result.body)
     except _Invalid:
@@ -436,22 +486,97 @@ def _openalex_list(result: net.Result) -> ApiResult:
     for raw in body["results"][:MAX_ITEMS]:
         item = _openalex_work(raw)
         if item is not None:
-            items.append(item)
+            items.append(_lead(raw, item, fits))
     return _result("ok", _unique(items))
 
 
-def openalex_search(c: net.Client, b: Budget, query: str, *, per_page: int, key: bool) -> ApiResult:
-    """Works that match a search text, best first."""
+def openalex_search(c: net.Client, b: Budget, query: str, *, per_page: int, key: bool, fits=lambda url: True) -> ApiResult:
+    """Works that match a search text, best first; of their free copies, the first one for which fits(url) is true."""
     _check_call(c, b, "openalex")
     query = _check_query(query)
     per_page = _check_per_page(per_page)
     _check_flag(key, "key")
     host, path, entry = _entry(c, "openalex", "openalex_search")
-    url = _SCHEME + host + path + "?search=" + quote(query, safe="") + "&per-page=" + str(per_page)
+    url = _SCHEME + host + path + "?search=" + quote(query, safe="") + "&per-page=" + str(per_page) + "&select=" + ",".join(OPENALEX_FIELDS)
     result = _send(c, b, "openalex", "openalex_search", url, key=_openalex_key(entry, key))
     if result is None:
         return _result("over-budget")
-    return _failure(result) or _openalex_list(result)
+    return _failure(result) or _openalex_list(result, fits)
+
+
+def openalex_copies(c: net.Client, b: Budget, kind: str, number: str, *, key: bool) -> ApiResult:
+    """The open copies that OpenAlex knows of the study with a DOI, a PubMed number ("pmid") or a PubMed Central one ("pmcid"), as
+    {"url", "version"}: first its page in PubMed Central, then the nearest to the study as published. Last its record in PubMed, whose
+    version is "abstract". Those of repositories go before those of a journal's own site. The version is what the index states of that same address, or None."""
+    _check_call(c, b, "openalex")
+    _check_text_arg(number, "number")
+    _check_flag(key, "key")
+    name = _clean_doi(number) if kind == "doi" else number if _STUDY[kind].match(number) else None
+    if name is None:
+        return _result("not-found")
+    host, path, entry = _entry(c, "openalex", "openalex_work")
+    url = _SCHEME + host + path + kind + ":" + _path_doi(name) + "?select=ids,locations"
+    result = _send(c, b, "openalex", "openalex_work", url, key=_openalex_key(entry, key))
+    if result is None:
+        return _result("over-budget")
+    failure = _failure(result)
+    if failure is not None:
+        return failure
+    try:
+        body = _parse(result.body)
+    except _Invalid:
+        return _result("invalid-body")
+    if not isinstance(body, dict):
+        return _result("invalid-body")
+    return _result("ok", [{"url": address, "version": version} for address, version in _copies(body).items()])
+
+
+def _copies(work: dict) -> dict:
+    """{address: version} of the open copies of a work of OpenAlex, in the order that openalex_copies tells."""
+    ids = work["ids"] if isinstance(work.get("ids"), dict) else {}
+    places = work["locations"] if isinstance(work.get("locations"), list) else []
+    found = [(0, _url_field(ids.get("pmcid")), None)]            # it holds manuscripts and preprints too: its version is that of its place
+    for place in places[:MAX_ITEMS]:
+        if isinstance(place, dict) and place.get("is_oa") is True:
+            version = place.get("version") if place.get("version") in VERSIONS else None
+            source = place["source"] if isinstance(place.get("source"), dict) else {}
+            # A journal's own site is mostly closed to programs, also when the study is free there: the copies of a repository go before.
+            order = 1 + (VERSIONS + (None,)).index(version) + (10 if source.get("type") == "journal" else 0)
+            found.append((order, _url_field(place.get("pdf_url")) or _url_field(
+                place.get("landing_page_url")), version))
+    copies: dict = {}
+    for _order, address, version in sorted((one for one in found if one[1]), key=lambda one: one[0]):
+        central = _IN_CENTRAL.match(address)             # its page: the address of its PDF gives programs a page that waits
+        address = CENTRAL % central.group(1) if central else address
+        copies[address] = copies.get(address) or version
+    record = _IN_PUBMED.match(_url_field(ids.get("pmid")) or "")
+    if record is not None:
+        copies.setdefault(PUBMED % record.group(1), "abstract")
+    return copies
+
+
+# ---------------------------------------------------------------- Crossref
+
+
+def crossref_doi(c: net.Client, b: Budget, number: str) -> ApiResult:
+    """The DOI of a study from the number that Elsevier gives it, the PII of its addresses."""
+    _check_call(c, b, "crossref")
+    _check_text_arg(number, "number")
+    if _PII.match(number) is None:
+        return _result("not-found")
+    host, path, _ = _entry(c, "crossref", "crossref_doi")
+    result = _send(c, b, "crossref", "crossref_doi", _SCHEME + host + path + "?filter=alternative-id:" + number + "&select=DOI&rows=2")
+    if result is None:
+        return _result("over-budget")
+    failure = _failure(result)
+    if failure is not None:
+        return failure
+    try:
+        rows = _parse(result.body)["message"]["items"]
+        found = [_doi_field(row["DOI"]) for row in rows]
+    except (_Invalid, LookupError, TypeError):
+        return _result("invalid-body")
+    return _result("ok", [{"doi": found[0]}]) if len(found) == 1 and found[0] else _result("not-found")
 
 
 # ---------------------------------------------------------------- doi.org

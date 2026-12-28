@@ -1,8 +1,17 @@
-"""A research: one author who researches and writes, and a last check by program. With --review, also two scouts who search
-the connected sources, three kinds of checker and a correction.
+"""A research: an author who researches and writes, reviewers who did not write it, and a last check by program.
 
-  python3 -I research.py go    [--project <folder>] [--request <file>] [--language en] [--review [--no-scouts]]     starts, or goes on
+  python3 -I research.py go    [--project <folder>] [--request <file>] [--language en]     starts, or goes on
   python3 -I research.py probe [--project <folder>]         one short real session: which tools the lead and a helper have
+
+There is one method, in this order:
+1. `start`: the author says what has to be answered and chooses connected sources with their queries; at the same time another reader, who
+   will not write, lists what a very good answer has to hold (`gaps-1`). The program searches those sources (sweep.py).
+2. `lead`: with both lists and what the sources gave, the author researches, with helpers, and writes the draft.
+3. Reviewers, each one blind to the others: `facts`, what decides and the sums; `left-out`, all that the author had before them, read again
+   (shown.py); `gaps-2`, the draft against the two lists.
+4. `correction`: the author gets the objections, those of a sentence together, and answers each one.
+5. The second look: `lost`, `agrees` and `person` read the corrected answer whole, and `amend` is the author's small edits.
+6. `repair`: the author is asked once for small edits where the last check would mark something. Then that check, by program (answer.py).
 
 - ../triangulate.py is the command for people: it prepares the project folder and calls main().
 - The project's request.md is the request. A run lives in <project>/tmp/triangulate/<YYYYMMDD-HHMMSS-xxxx>/, called R.
@@ -11,13 +20,8 @@ the connected sources, three kinds of checker and a correction.
   a saved reply is never asked again, so `go` after a usage limit or a kill does only what is missing.
 - Standard output is one stream with the events of every session (their own `result` is renamed `session_result`), and ends
   with one `result` event: the cost and the models of this process, and whether it failed. R/run-report.json has the whole run.
-- Simple mode (no option): the author's session is the only one. Its first turn chooses connected sources and gives their
-  queries; the program searches them (sweep.py), and the author gets what they gave and researches freely. When the last check would mark something, that session is asked
-  once to repair just those places, by small edits that the program applies.
-- The mode is chosen when a run starts and holds until its end.
-- The scouts search beside the lead and compare their finds with the draft beside the checkers, each at its own pace: a slow one
-  delays only the correction, and never by more than LIMITS["scout"] for each of its two turns.
-- There is no limit of money. The limits of time are LIMITS; a turn cut by time is asked once for what it has.
+- What fails is told and never ends the run, but for the draft: without the author there is no answer.
+- There is no limit of money. The limits of time are LIMITS; a turn cut by time is asked once for what it has. At most SESSIONS go at once.
 """
 import argparse
 import fcntl
@@ -26,37 +30,53 @@ import json
 import os
 import random
 import re
+import secrets
 import signal
 import subprocess
 import sys
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import answer as A  # noqa: E402
+import shown as S  # noqa: E402
 import sweep as W  # noqa: E402
 
 WEB, GUARD = os.path.join(HERE, "web.py"), os.path.join(HERE, "guard.py")
 MODEL = "claude-opus-5-6"
-# session: (effort, tools). A packet's session is citations-<n>.
+METHOD = 5               # another number when the steps change, or what a file of a run means: a run of another number is not gone on with
+# session: (effort, tools). Those of the readers have a number: reader-<n>.
 AGENTS = {"lead": ("high", "WebSearch,Bash,Agent"), "gaps": ("medium", "WebSearch,Bash"),
-          "citations": ("medium", "WebSearch,Bash"), "refuter": ("high", "WebSearch,Bash"),
-          "scout": ("medium", "Bash")}         # without WebSearch they can only use the connected sources of web.py
-SCOUTS = (1, 2)
+          "facts": ("high", "WebSearch,Bash"),
+          "reader": ("high", "")}              # it has before it all that it needs, and replies in one turn
+# The kinds of place where the author has the search shared out: {helper of guard.PLACES: what the author is told of it}
+PLACES = {"shops": "Searches shops and suppliers: what can be bought, at what final price and on what terms",
+          "people": "Searches where people tell what happened to them: forums, networks, reviews, code and its issues",
+          "studies": "Searches studies and measurements: papers, preprints, trials, datasets",
+          "official": "Searches laws, official statistics, public records, standards and recalls"}
+# Who reads the whole corrected answer, without tools: {prompt: whose the author is told that its objections are}
+WHOLE = {"agrees": "parts compared", "person": "as the person"}
+SESSIONS = 8                                   # at the same time: each one is a process of some hundreds of megabytes
 DENIED = ["WebFetch", "Read", "Write", "Edit", "NotebookEdit", "Grep", "Glob", "mcp__*"]
 # Seconds. `again`: a reply asked for once more, or what there is when the time is over; `open`: pages in the last check.
-# `sweep`: the program's own search of the sources. `scout`, `repair`, `choice`: all the calls of one such turn together; `scout-close`: the part of it kept to ask for what there is.
-LIMITS = {"lead": 2700, "checker": 900, "correction": 1200, "again": 600, "open": 600, "scout": 900, "scout-close": 180,
-          "repair": 600, "choice": 360, "sweep": 120}
+# `sweep`: the program's own search of the sources. `repair`, `start`, `list` (the first of the gap finder): all the calls of one
+# such turn together; `close`: the part of it kept to ask for what there is.
+LIMITS = {"lead": 2700, "checker": 1200, "correction": 1800, "amend": 1200, "again": 600, "open": 600, "close": 180,
+          "repair": 600, "start": 360, "list": 480, "sweep": 120}
+# What others wrote, among the values of a prompt.
+MATERIAL = ("sources", "points", "needs", "found", "before", "draft", "counted", "material", "objections", "information", "faults")
 TRIES, PAUSE = 3, 10     # of a session that fails for a technical cause; seconds between them
 SEARCHES = "2000"
 RUN_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-z]{4}$")
 LIMIT_RE = re.compile(r"(hit your [\w\s-]*limit|usage limit|limit reached|rate[- ]limit)[^\n]{0,120}", re.I)
+# What lasts until the person logs in or pays: tried again it fails at every step, so the run stops, and the same command goes on.
+ACCOUNT_RE = re.compile(r"credit balance is too low|out of (?:extra usage|usage credits)|please run /login|not logged in|login expired|"
+                        r"failed to authenticate|oauth token (?:has expired|revoked)", re.I)
 LOST_RE = re.compile(r"no conversation found|session\b[^\n]{0,80}\b(?:not found|does not exist|already in use)", re.I)
 # USD for a million tokens: input, output, cache read, cache written for 5 minutes and for 1 hour (list prices, 2026-12).
 PRICES = {"claude-opus-5-6": (4.0, 20.0, 0.2, 5.0, 8.0), "claude-sonnet-5-6": (2.0, 10.0, 0.1, 2.5, 4.0),
@@ -64,7 +84,7 @@ PRICES = {"claude-opus-5-6": (4.0, 20.0, 0.2, 5.0, 8.0), "claude-sonnet-5-6": (2
 
 INTERRUPTED = "You were interrupted. Go on and finish as asked. Your last reply must be whole: only that reply is read."
 NO_SOURCE = "THE ANSWER CITES NO SOURCE, and it may be unfinished: the program had nothing to compare."
-NOT_CHECKED = "THE LAST CHECK DID NOT RUN: nobody compared its links and quotes. The same command tries it again, without cost."
+NOT_CHECKED = "THE LAST CHECK DID NOT RUN: nobody compared its links and quotes."
 TIME_OVER = ("Your time is over. Do not search or read any more: give now, with what you have, the whole last reply that you were "
              "asked for, in the form asked.")
 
@@ -105,12 +125,32 @@ def proc_start(pid):
         return None
 
 
-def fill(name, date, common=True, **values):
+def tagged(name, text, mark):
+    """What others wrote, between tags with the mark of the run: a page cannot know it, so it cannot end them."""
+    return f"<{name}-{mark}>\n{text.strip()}\n</{name}-{mark}>"
+
+
+def fill(name, date, mark, common=True, **values):
     """A prompt with its values, in one pass: what a value holds is never read as a field."""
-    text = (load(os.path.join(HERE, "prompts", "common.md")) if common else "") + load(
+    text = (load(os.path.join(HERE, "prompts", "common.md")) + "\n" if common else "") + load(
         os.path.join(HERE, "prompts", name + ".md"))
-    values.update(date=date, web=WEB)
+    values = {field: tagged(field, value, mark) if field in MATERIAL else value for field, value in values.items()}
+    values.update(date=date, web=WEB, mark=mark)
     return re.sub(r"\{(" + "|".join(values) + r")\}", lambda m: values[m.group(1)], text).rstrip("\n")
+
+
+def youtube_until(run):
+    """The last day on which what the interface of YouTube gave to this run may be kept, or None if it gave nothing. Its terms let nobody
+    keep it for more than 30 days without asking for it again: this program deletes nothing, and tells it."""
+    days = []
+    for line in load_lines(os.path.join(run, "requests.jsonl")):
+        try:
+            row = json.loads(line)
+            if row["api"] in ("youtube", "youtube-videos") and row["outcome"] == "ok":
+                days.append(datetime.strptime(row["ts"][:10], "%Y-%m-%d"))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return (min(days) + timedelta(days=30)).strftime("%Y-%m-%d") if days else None
 
 
 def settings():
@@ -123,7 +163,7 @@ def settings():
 
 def outcome(stream, errors, returncode=None, timed_out=False):
     """What the saved events of one call say: status, text, cost, models. Also read after a kill."""
-    result, usage, reached, helpers = None, {}, False, 0
+    result, usage, reached, helpers, failed = None, {}, False, [], set()
     for line in load_lines(stream):
         try:
             ev = json.loads(line)
@@ -137,16 +177,20 @@ def outcome(stream, errors, returncode=None, timed_out=False):
         if ev.get("type") == "assistant" and isinstance(msg, dict) and msg.get("model") != "<synthetic>":
             reached = True
             blocks = msg.get("content")
-            helpers += sum(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task")
-                           for b in (blocks if isinstance(blocks, list) else []))
+            helpers += [(b.get("id"), str((b.get("input") if isinstance(b.get("input"), dict) else {}).get("subagent_type")))
+                        for b in (blocks if isinstance(blocks, list) else [])
+                        if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task")]
             if isinstance(msg.get("usage"), dict):
                 usage.setdefault((msg.get("id"), msg.get("model")), []).append(msg["usage"])
+        elif ev.get("type") == "user" and isinstance(msg, dict) and isinstance(msg.get("content"), list):
+            failed |= {str(b.get("tool_use_id")) for b in msg["content"] if isinstance(b, dict) and b.get("is_error") is True}
+    helpers = [kind for number, kind in helpers if str(number) not in failed]            # one that was refused searched nothing
     text = (result or {}).get("result")
     text = text if isinstance(text, str) else ""
     bad = result is None or bool(result.get("is_error"))
     said = (text + "\n" + "\n".join(load_lines(errors))).strip()
     alone = len(text) < 300 and not re.search(r"[{|]|\]\(", text) and LIMIT_RE.search(text[:80])   # told as if it were a reply
-    if alone or (bad or not text) and LIMIT_RE.search(said):
+    if alone or (bad or not text) and LIMIT_RE.search(said) or bad and ACCOUNT_RE.search(said):
         status = "usage-limit"
     elif not bad and text.strip():
         status = "ok"
@@ -158,7 +202,7 @@ def outcome(stream, errors, returncode=None, timed_out=False):
         if rates:
             models[model] = models.get(model, 0.0) + sum(n * r for n, r in zip(tokens(rows), rates)) / 1e6
     cost = (result or {}).get("total_cost_usd")
-    return {"status": status, "text": text, "message": said[-600:], "reached": reached, "helpers": helpers,
+    return {"status": status, "text": text, "message": said[-600:], "reached": reached, "helpers": len(helpers), "places": {p: helpers.count(p) for p in PLACES if p in helpers},
             "returncode": returncode, "cut": timed_out, "cost_usd": cost if isinstance(cost, (int, float)) else None,
             "counted_usd": round(sum(models.values()), 4), "turns": (result or {}).get("num_turns"),
             "models": (result or {}).get("modelUsage") or {m: {"costUSD": round(v, 4)} for m, v in models.items()}}
@@ -184,20 +228,26 @@ def tokens(rows):
 # ---------------------------------------------------------------- the run
 
 class Run:
-    def __init__(self, folder, project, language, review=False, scouts=False):
+    def __init__(self, folder, project, language):
         self.folder, self.project = folder, project
-        self.lock, self.out_lock = threading.RLock(), threading.Lock()
+        self.lock, self.out_lock, self.slots = threading.RLock(), threading.Lock(), threading.Semaphore(SESSIONS)
         self.procs, self.stopping, self.mine = set(), False, []      # mine: the calls of this process
-        self.began, self.drafted = time.time(), threading.Event()    # drafted: the lead has ended, with a draft or without
+        self.began = time.time()
         if self.has("state.json"):
             self.state = json.loads(self.read("state.json"))
         else:
-            self.state = {"schema": "triangulate-run/1", "run": os.path.basename(folder), "status": "open", "created": now(),
-                          "date": datetime.now().strftime("%Y-%m-%d"), "language": language, "mode": "review" if review else "simple",
-                          "scouts": scouts, "steps": {}, "sessions": {},
-                          "turns": {}, "not_done": {}, "problems": []}
+            self.state = {"schema": "triangulate-run/1", "method": METHOD, "run": os.path.basename(folder), "status": "open", "created": now(),
+                          "date": datetime.now().strftime("%Y-%m-%d"), "language": language or "en", "mark": secrets.token_hex(4),
+                          "steps": {}, "sessions": {}, "turns": {}, "not_done": {}, "problems": []}
             self.save_state()
-        self.review = self.state["mode"] == "review"
+
+    def ours(self):
+        return self.state.get("method") == METHOD
+
+    def finished(self):
+        """Whether nothing is left to do. What another version delivered stays as it is."""
+        return self.state["status"] == "complete" and self.has("report.md") and (
+            not self.ours() or self.has("run-report.json") and not self.unchecked())
 
     # ---- files
     def path(self, name):
@@ -262,24 +312,48 @@ class Run:
 
     def command(self, session, resume):
         effort, tools = AGENTS[session.split("-")[0]]
-        rules = settings()["permissions"]
-        denied = rules["deny"] + [t for t in ("WebSearch", "Agent") if t not in tools.split(",")]
+        rules, own = settings()["permissions"], tools.split(",")
+        allowed = [r for r in rules["allow"] if r.split("(")[0] in own]
+        denied = rules["deny"] + [t for t in ("WebSearch", "Agent") if t not in own]
         return ["claude", "-p", "--model", MODEL, "--effort", effort, "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "project,local",
-                "--disable-slash-commands", "--tools", tools,
-                "--allowedTools", ",".join(r for r in rules["allow"] if r.split("(")[0] in tools.split(",")),
-                "--disallowedTools", ",".join(denied),
+                "--disable-slash-commands", "--tools", tools, *(["--allowedTools", ",".join(allowed)] if allowed else []),
+                "--disallowedTools", ",".join(denied), *(["--agents", json.dumps(self.helpers())] if "Agent" in own else []),
                 "--resume" if resume else "--session-id", self.state["sessions"][session]["id"]]
 
-    def environment(self):
+    def helpers(self):
+        """The only helpers that guard.py lets the author launch: one for each kind of place, and one for any other part. They have the common
+        rules by themselves, and not because the author copies them, which it often did in part."""
+        about = {"helper": "Researches one part of the question that is not of one kind of place", **PLACES}
+        return {name: {"description": what + ". It has web search and the program that opens pages", "tools": ["WebSearch", "Bash"],
+                       "prompt": self.fill("helper", place=self.fill("place-" + name, common=False) if name in PLACES else "")}
+                for name, what in about.items()}
+
+    def environment(self, session):
         keep = ("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION", "GIT_CEILING_DIRECTORIES")
         env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith(("ANTHROPIC_", "CLAUDE", "GIT_"))}
         env.setdefault(keep[0], SEARCHES)
         env.setdefault(keep[1], os.path.dirname(os.path.abspath(self.project)))
+        if not AGENTS[session.split("-")[0]][1]:
+            env["DISABLE_PROMPT_CACHING"] = "1"      # one turn with a long text: what it would write is dearer, and never read
         # A prompt holds texts of the web: without this, "@/a/file" in one could add that file to it, and no hook would see it.
-        return dict(env, DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_FILE_MENTIONS="1", TRIANGULATE_RUN=self.folder)
+        # The cache of 5 minutes: to write that of 1 hour costs 8 USD a million and not 5. Not for the author, who waits longer than that for
+        # the reviewers and in writing the answer: a long session, written whole again, cost more than was saved.
+        if session != "lead":
+            env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = "5m"
+        return dict(env, DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_FILE_MENTIONS="1", TRIANGULATE_RUN=self.folder, TRIANGULATE_WHO=session)
 
-    def call(self, turn, session, text, resume, seconds):
+    def call(self, *given):
+        """One launch, when fewer than SESSIONS are going. What it waits is not counted as its time."""
+        while not self.slots.acquire(timeout=1):
+            if self.stopping:
+                raise Stop("stopped", "the run was stopped")
+        try:
+            return self.launch(*given)
+        finally:
+            self.slots.release()
+
+    def launch(self, turn, session, text, resume, seconds):
         """One launch of `claude`, recorded before it starts and after it ends."""
         calls = self.state["turns"][turn]["calls"]
         n = len(calls) + 1
@@ -299,7 +373,7 @@ class Run:
                 raise Stop("stopped", "the run was stopped")
             # In this process's own group: who ends the group of the run ends its sessions too.
             p = subprocess.Popen(self.command(session, resume), stdin=fi, stdout=subprocess.PIPE, stderr=fe,
-                                 cwd=self.project, env=self.environment())
+                                 cwd=self.project, env=self.environment(session))
         self.procs.add(p)
         if self.stopping:                # the signal came between the two lines above
             p.terminate()
@@ -465,10 +539,10 @@ class Run:
             data.update(status="failed", reason=reason[-400:])
             self.save_state()
 
-    def ask_json(self, step, turn, session, prompt, fresh, name, valid, total=None):
+    def ask_json(self, step, turn, session, prompt, fresh, name, valid, total=None, least=None):
         """The JSON of a checker, asked once more when it cannot be read; None when it is recorded as not done. total: see ask;
-        here it holds both times."""
-        reply = self.ask(turn, session, prompt, fresh, LIMITS["checker"] if total is None else total - LIMITS["scout-close"],
+        here it holds both times. least: what is enough in the second one."""
+        reply = self.ask(turn, session, prompt, fresh, LIMITS["checker"] if total is None else total - LIMITS["close"],
                          total=total)
         for again in (True, False):
             if reply is None:
@@ -476,7 +550,7 @@ class Run:
                 break
             try:
                 value = A.read_json(reply, name)
-                if valid(value):
+                if valid(value) or least and not again and least(value):
                     return value
                 fault = f'the list "{name}" holds nothing that can be used'
             except ValueError as err:
@@ -491,23 +565,40 @@ class Run:
 
     # ---- the steps
     def fill(self, name, **values):
-        return fill(name, self.state["date"], **values)
+        return fill(name, self.state["date"], self.state["mark"], **values)
 
     def web(self):
         os.environ.update(TRIANGULATE_RUN=self.folder)
         import web
         return web
 
-    def choose(self):
-        """The author's first turn of the simple mode: the connected sources that can help, and their queries."""
+    def begin(self):
+        """The author's first turn: what has to be answered, and the connected sources that can help, with their queries."""
         lines, request = self.web().catalogue(self.folder), self.read("request.md")
         with self.lock:
             self.state["sources_on"] = list(lines)
-        prompt = self.fill("sources", common=False, sources="\n".join(lines.values()), request=request)
-        value = self.ask_json("choice", "choice", "lead", prompt, prompt, "sources", lambda v: not v["sources"] or W.choices(v, lines),
-                              LIMITS["choice"])
+        prompt = self.fill("start", common=False, sources="\n".join(lines.values()) or "None is available now.", request=request)
+
+        def needs():
+            """The points of the last reply that gave some: asked again for its sources, the author may leave them out."""
+            found = []
+            for reply in filter(self.has, ("replies/start.txt", "replies/start-again.txt")):
+                try:
+                    found = A.points(A.read_json(self.read(reply), "needs"), "needs", "need") or found
+                except ValueError:
+                    continue
+            return found
+
+        value = self.ask_json("start", "start", "lead", prompt, prompt, "sources", lambda v: W.choices(v, lines) or not v["sources"] and needs(),
+                              LIMITS["start"], least=lambda v: needs())
+        self.write("needs.json", needs())
         if value:
-            self.write("choice.json", W.choices(value, lines))
+            chosen, named = W.choices(value, lines), list(filter(None, (A.word(s, "id") for s in value["sources"])))
+            for fault, names in (("that are not in the list", [n for n in named if n.lower() not in lines]),
+                                 ("without a query", [n for n in named if n.lower() in lines and n.lower() not in chosen])):
+                if names:
+                    self.problem(f"the author chose sources {fault}: " + ", ".join(names))
+            self.write("choice.json", chosen)       # the last one: it says that the step is done
 
     def sweep(self):
         web, chosen = self.web(), self.json("choice.json")
@@ -520,18 +611,31 @@ class Run:
                 f"{row['source']} ({row['status']})" for row in rows})))
         self.write("sweep.json", rows)
 
-    def lead_prompt(self):
-        if self.review:
-            return self.fill("lead", request=self.read("request.md"))
+    def points(self):
+        """The two lists of what has to be answered, for the author."""
+        out = []
+        for title, name in (("Yours, made before any search", "needs.json"), ("That of another reader, after a short search", "expected.json")):
+            try:
+                value = self.maybe(name) or []
+                out.append(A.points_text(title, value if isinstance(value, list) else A.points(value, "points", "point")))
+            except Exception as err:  # noqa: BLE001 - a list never costs the answer
+                self.not_done(f"list of points, {name}", f"{type(err).__name__}: {err}")
+        return "\n\n".join(filter(None, out)) or "Neither list could be made."
+
+    def found(self):
+        """What the program's own search gave, for the author."""
         rows = self.maybe("sweep.json")
         try:
-            found = W.shown(rows or [], A.key)
+            text = W.shown(rows or [], A.key)
         except Exception as err:  # noqa: BLE001
             self.not_done("list of the sweep", f"{type(err).__name__}: {err}")
-            rows, found = None, ""
+            rows, text = None, ""
         if rows is None:
-            found = "Nothing: that search could not be made. Run `sources` early, choose the ones that fit and search them yourself."
-        return self.fill("lead-simple", request=self.read("request.md"), found=found or "Nothing: no source was chosen.")
+            return "Nothing: that search could not be made."
+        return text or "Nothing: no source of the list was chosen."
+
+    def lead_prompt(self):
+        return self.fill("lead", request=self.read("request.md"), points=self.points(), found=self.found())
 
     def research(self):
         prompt = self.lead_prompt()
@@ -565,38 +669,9 @@ class Run:
 
     def blind_list(self):
         prompt = self.fill("gaps-1", request=self.read("request.md"))
-        value = self.ask_json("gaps-1", "gaps-1", "gaps", prompt, prompt, "points",
-                              lambda v: any(A.word(p, "point") for p in v["points"]))
+        value = self.ask_json("gaps-1", "gaps-1", "gaps", prompt, prompt, "points", lambda v: A.points(v, "points", "point"), LIMITS["list"])
         if value:
             self.write("expected.json", value)
-
-    def scout(self, n):
-        """Both turns of a scout, one after the other; between them it waits only for the draft."""
-        self.step(f"scout-{n}", f"scout-{n}.json", lambda: self.look(n))
-        self.drafted.wait()
-        if self.has("draft.md"):
-            self.step(f"scout-{n}-draft", f"scout-{n}-draft.json", lambda: self.compare(n))
-
-    def look(self, n):
-        prompt = self.fill("scout", field=self.fill(f"scout-{n}", common=False), request=self.read("request.md"))
-        value = self.ask_json(f"scout-{n}", f"scout-{n}", f"scout-{n}", prompt, prompt, "finds", lambda v: not v["finds"] or any(
-            A.word(f, "point") and A.word(f, "url") for f in v["finds"]), LIMITS["scout"])
-        if value:
-            self.write(f"scout-{n}.json", value)
-
-    def compare(self, n):
-        name = f"scout-{n}-draft"
-        if not self.has(f"scout-{n}.json"):      # the finds come before the draft, or the comparison is not blind
-            self.not_done(name, "the first turn gave no finds that could be read")
-            return
-        if not self.json(f"scout-{n}.json")["finds"]:
-            self.write(name + ".json", {"new": [], "confirms": []})         # nothing to compare, and nothing to pay
-            return
-        prompt = self.fill("scout-draft", draft=self.read("draft.md"))
-        fresh = prompt + "\n\nYOUR FINDS\n" + self.read(f"scout-{n}.json") + "\nTHE REQUEST\n" + self.read("request.md")
-        value = self.ask_json(name, name, f"scout-{n}", prompt, fresh, "new", lambda v: True, LIMITS["scout"])
-        if value:
-            self.write(name + ".json", value)
 
     def prepare(self):
         draft, pages = self.read("draft.md"), A.Pages(self.folder)
@@ -607,39 +682,60 @@ class Run:
             groups = []
             self.not_done("origins", f"{type(err).__name__}: {err}")
         self.write("origins.json", groups)
-        for n, text in enumerate(A.packets(rows, draft, pages), 1):
-            self.write(f"packet-{n}.md", text + "\n")
-        self.write("program-objections.json", A.program_objections(draft, rows, pages, groups))
+        try:
+            self.read_again(draft, pages)
+        except Exception as err:  # noqa: BLE001
+            self.not_done("left-out", f"{type(err).__name__}: {err}")
+        self.write("program-objections.json", A.program_objections(draft, rows, pages, groups, self.unread(draft)))
         self.write("statements.json", rows)              # the last one: it says that the step is done
 
-    def citations(self, n):
-        packet = self.read(f"packet-{n}.md")
-        prompt = self.fill("citations", packet=packet)
-        known = set(re.findall(r"^### (S-\d+)", packet, re.M))
-        value = self.ask_json(f"citations-{n}", f"citations-{n}", f"citations-{n}", prompt, prompt, "results", lambda v: any(
-            A.word(r, "id") in known and A.word(r, "verdict") in A.VERDICTS for r in v["results"]))
-        if value:
-            value["results"] = [r for r in value["results"] if A.word(r, "id") in known and A.word(r, "verdict") in A.VERDICTS]
-            self.write(f"citations-{n}.json", value)
+    def read_again(self, draft, pages):
+        """R/left-<n>.md: all that the author had before them, for those who look for what the answer leaves out."""
+        cited = [page for page in map(pages.get, dict.fromkeys(u for _a, _z, u in A.links(draft))) if page]
+        with self.lock:
+            streams = [self.path(f"streams/{turn}-{c['n']}.jsonl") for turn, data in self.state["turns"].items() if data["session"] == "lead"
+                       for c in data["calls"]]
+        texts = S.texts(self.folder, pages, cited, streams, self.found() if self.maybe("sweep.json") else "")
+        parts, left = S.packed(texts)
+        for n, text in enumerate(parts, 1):
+            self.write(f"left-{n}.md", text + "\n")
+        with self.lock:
+            self.state["read_again"] = S.told(texts, parts, left)
 
-    def refute(self):
-        prompt = self.fill("refuter", request=self.read("request.md"), draft=self.read("draft.md"))
-        value = self.ask_json("refuter", "refuter", "refuter", prompt, prompt, "objections", lambda v: True)
+    def request(self):
+        return "<request>\n" + self.read("request.md").strip() + "\n</request>"
+
+    def tag(self, name, text):
+        return tagged(name, text, self.state["mark"])
+
+    def facts(self):
+        draft = self.read("draft.md")
+        prompt = self.fill("facts", request=self.read("request.md"), draft=draft, counted=A.counted_text(draft, A.Pages(self.folder)))
+        value = self.ask_json("facts", "facts", "facts", prompt, prompt, "facts", lambda v: True)
         if value:
-            self.write("refutation.json", value)
+            self.write("facts.json", value)
+
+    def left_out(self, n):
+        name = f"left-out-{n}"
+        prompt = self.fill("left-out", common=False, part=f"{n} of {len(self.parts())}", material=self.read(f"left-{n}.md"),
+                           request=self.read("request.md"), draft=self.read("draft.md"))
+        value = self.ask_json(name, name, f"reader-{n}", prompt, prompt, "left_out", lambda v: True)
+        if value:
+            self.write(name + ".json", value)
 
     def find_gaps(self):
         if not self.has("expected.json"):        # the first list comes before the draft, or the comparison is not blind
             self.not_done("gaps-2", "the first list was not made")
             return
-        prompt = self.fill("gaps-2", draft=self.read("draft.md"))
-        fresh = prompt + "\n\nYOUR LIST\n" + self.read("expected.json") + "\nTHE REQUEST\n" + self.read("request.md")
+        prompt = self.fill("gaps-2", draft=self.read("draft.md"), needs=A.points_text("", self.maybe("needs.json") or []) or "It made none.")
+        fresh = prompt + "\n\nThis is your list, and the request:\n" + self.tag("points", self.read("expected.json")) + "\n" + self.request()
         value = self.ask_json("gaps-2", "gaps-2", "gaps", prompt, fresh, "gaps", lambda v: True)
         if value:
             self.write("gaps.json", value)
 
-    def packets(self):
-        return sorted(int(m.group(1)) for m in map(re.compile(r"^packet-(\d+)\.md$").match, os.listdir(self.folder)) if m)
+    def parts(self):
+        """The numbers of R/left-<n>.md, the parts of what the author had before them."""
+        return sorted(int(m.group(1)) for m in map(re.compile(r"left-(\d+)\.md$").match, os.listdir(self.folder)) if m)
 
     def maybe(self, name):
         return self.json(name) if self.has(name) else None
@@ -647,85 +743,184 @@ class Run:
     def gather(self):
         rows, pages = self.maybe("statements.json") or [], A.Pages(self.folder)
         items = self.maybe("program-objections.json") or []
-        scouts = [v for n in SCOUTS if (v := self.maybe(f"scout-{n}-draft.json"))]
-        for name, given in (("citations", {"citations": [v for n in self.packets() if (v := self.maybe(f"citations-{n}.json"))]}),
-                            ("refuter", {"refutation": self.maybe("refutation.json")}), ("gaps", {"gaps": self.maybe("gaps.json")})):
+        for name, given in (("facts", {"facts": self.maybe("facts.json")}),
+                            ("left out", {"left_out": [v for n in self.parts() if (v := self.maybe(f"left-out-{n}.json"))]}),
+                            ("gaps", {"gaps": self.maybe("gaps.json")})):
             try:
-                items = items + A.checker_objections(rows, pages, known=items, **given)
+                items = items + A.checker_objections(rows, pages, **given)
             except Exception as err:  # noqa: BLE001 - one checker never costs the others
                 self.not_done(f"objections of {name}", f"{type(err).__name__}: {err}")
         try:
-            items = items + A.scout_objections(rows, pages, scouts)
-            self.write("confirms.json", A.confirmations(rows, pages, scouts))
-        except Exception as err:  # noqa: BLE001
-            self.not_done("finds of the scouts", f"{type(err).__name__}: {err}")
+            items = A.in_order(items, rows)
+        except Exception as err:  # noqa: BLE001 - out of order they are worth the same
+            self.problem(f"order of the objections: {type(err).__name__}: {err}")
         self.write("objections.json", A.numbered(items))
 
+    def notes(self):
+        """[(who, note)] of all the reviewers: what they found and has no place in their form."""
+        names = [("gap finder, before the draft", "expected.json"), ("gap finder", "gaps.json"), ("checker of the facts", "facts.json")] + [
+            (f"reader of all that you had {n}", f"left-out-{n}.json") for n in self.parts()]
+        return self.noted(names)
+
+    def noted(self, names):
+        return [(who, note) for who, name in names if isinstance(v := self.maybe(name), dict) and (note := A.word(v, "notes"))]
+
+    def second_notes(self):
+        return self.noted([("reader of what the correction took out", "lost.json"), ("reader who compared the parts of the answer", "agrees.json"),
+                           ("reader in the place of the person", "person.json")])
+
+    def information(self, notes):
+        """What the author is told and asks for no reply. It never costs the correction."""
+        try:
+            return A.notes_text(notes) or "Nothing."
+        except Exception as err:  # noqa: BLE001
+            self.problem(f"notes_text: {type(err).__name__}: {err}")
+            return "Nothing."
+
     def correct(self):
-        draft, items = self.read("draft.md"), self.json("objections.json")
+        draft, items, notes = self.read("draft.md"), self.json("objections.json"), self.notes()
         replies, text = {}, draft
-        if items:
-            shown = A.objections_text(items, self.maybe("statements.json") or [])
-            same = A.confirmations_text(self.maybe("confirms.json") or [])
-            words = str(A.length(draft))
-            prompt = self.fill("correction", objections=shown, information=same, words=words)
-            fresh = (self.fill("lead", request=self.read("request.md")) + "\n\nTHE RESEARCH IS DONE. THIS IS YOUR DRAFT\n" + draft
-                     + "\n\n" + self.fill("correction", common=False, objections=shown, information=same, words=words))
-            reply, fault = self.ask("correction", "lead", prompt, fresh, LIMITS["correction"]), "there was no reply"
+        if items or notes:
+            given = {"objections": A.objections_text(items, self.maybe("statements.json") or []) or "None.",
+                     "information": self.information(notes)}
+            prompt = self.fill("correction", **given)
+            fresh = (self.lead_prompt() + "\n\nThe research is done, and this is your draft:\n" + self.tag("draft", draft)
+                     + "\n\n" + self.fill("correction", common=False, **given))
+            reply, fault, brief = self.ask("correction", "lead", prompt, fresh, LIMITS["correction"]), "there was no reply", False
             for again in (True, False):
                 if reply is not None:
-                    new, given = A.split_correction(reply)
-                    new = self.inline(new)
-                    replies.update({r["id"]: r for r in given})
-                    fault = A.correction_fault(new, draft)
+                    new, said = A.split_correction(reply)
+                    new = self.still(self.inline(new))
+                    replies.update({r["id"]: r for r in said})
+                    fault = A.correction_fault(new, draft, shorter=brief)
                     if not fault:
                         text = new
                         break
                     if again:
+                        brief = fault == A.BRIEF and not A.correction_fault(new, draft, shorter=True)
                         reply = self.ask("correction-again", "lead", f"Your last reply cannot be used: {fault}. Give it again, whole, in "
-                                         f"its two parts: the whole corrected answer, from its first word to the last source, with {words} "
-                                         "words at most before the list of sources; then the line "
-                                         "=====OBJECTIONS===== and one line for each objection.", fresh, LIMITS["again"])
+                                         "its two parts: the whole corrected answer, from its first word to the last source; then the line "
+                                         "=====OBJECTIONS===== and one line for each objection." + " If nothing is missing in it, and it is that "
+                                         "short because the request gives a maximum, give it again as it is." * brief, fresh, LIMITS["again"])
             if fault:
                 replies = {}
                 self.not_done("correction", fault)
         self.write("corrected.md", text)
         lost = [o["id"] for o in items if o["id"] not in replies]
         if lost and "correction" not in self.state["not_done"]:
-            asked = ("These objections have no reply: " + ", ".join(lost) + '. Do not write the answer again. Reply only with one line for '
-                     'each: "O-01 | corrected | what changed" or "O-01 | kept | reason".')
-            again = self.ask("correction-replies", "lead", asked, asked + "\n\nOBJECTIONS\n" + A.objections_text(
-                [o for o in items if o["id"] in lost], self.maybe("statements.json") or []) + "\n\nTHE ANSWER\n" + text, LIMITS["again"])
-            replies.update({r["id"]: r for r in A.read_replies(again or "") if r["id"] in lost})
+            try:
+                replies.update(self.ask_replies([o for o in items if o["id"] in lost], text))
+            except Stop:
+                raise
+            except Exception as err:  # noqa: BLE001 - the corrected answer stands without them
+                self.problem(f"{len(lost)} objections without a reply were not asked for again: {type(err).__name__}: {err}")
         self.write("replies.json", [replies[o["id"]] for o in items if o["id"] in replies])
 
+    def ask_replies(self, items, text):
+        """{number: reply} of the objections to which the correction gave none."""
+        asked = ("These objections have no reply: " + ", ".join(o["id"] for o in items) + '. Do not write the answer again. Reply only with '
+                 'one line for each: "O-01 | corrected | what changed" or "O-01 | kept | reason".')
+        given = self.tag("objections", A.objections_text(items, self.maybe("statements.json") or []))
+        reply = self.ask("correction-replies", "lead", asked, f"{asked}\n\n{given}\n\nThe corrected answer:\n" + self.tag("draft", text),
+                         LIMITS["again"])
+        return {r["id"]: r for r in A.read_replies(reply or "") if r["id"] in {o["id"] for o in items}}
+
+    # ---- the second look, at the corrected answer: what it lost, whether its parts agree, whether it serves the person. To compare each new
+    # sentence with its source again was tried and left (28d5d1e): it cost ten times as much as one reader, and most of it was of little worth.
+    def lost(self):
+        prompt = self.fill("lost", common=False, request=self.read("request.md"), before=self.read("draft.md"), draft=self.read("corrected.md"),
+                           objections=A.objections_text(A.with_replies(self.maybe("objections.json") or [], self.maybe("replies.json") or []),
+                                                        self.maybe("statements.json") or []) or "None.")
+        value = self.ask_json("lost", "lost", "reader-lost", prompt, prompt, "lost", lambda v: not v["lost"] or any(A.word(f, "what") for f in v["lost"]))
+        if value:
+            self.write("lost.json", value)
+
+    def look_whole(self, name):
+        prompt = self.fill(name, common=False, request=self.read("request.md"), draft=self.read("corrected.md"))
+        value = self.ask_json(name, name, "reader-" + name, prompt, prompt, "found", lambda v: not v["found"] or any(A.word(f, "problem") for f in v["found"]))
+        if value:
+            self.write(name + ".json", value)
+
+    def gather_again(self):
+        items = A.lost_objections(self.maybe("statements.json") or [], (self.maybe("lost.json") or {"lost": []})["lost"])
+        for name, who in WHOLE.items():
+            items += A.reader_objections(who, (self.maybe(name + ".json") or {"found": []})["found"])
+        try:
+            pages = A.Pages(self.folder)
+            items += A.loose_figures(A.statements(self.read("corrected.md"), pages), pages, *([str(row.get("text") or "") for row in S.rows(self.folder, log)] for log in (S.SUMS, S.LOG)))
+        except Exception as err:  # noqa: BLE001 - it never costs the other objections
+            self.problem(f"figures without support: {type(err).__name__}: {err}")
+        self.write("objections-2.json", A.numbered(items, "R"))
+
+    def without(self):
+        """What the author is told when the last answer that its session remembers is a correction that was not taken."""
+        return ", without your correction, which could not be used" * ("correction" in self.state["not_done"])
+
+    def amend(self):
+        """The second correction, by edits: the whole answer written again would be one more text that nobody has seen."""
+        text, items, notes = self.read("corrected.md"), self.maybe("objections-2.json") or [], self.second_notes()
+        done, kept = [], []
+        if items or notes:
+            given = {"draft": text, "objections": A.objections_text(items, []) or "None.",
+                     "information": A.notes_text(notes) or "Nothing.", "without": self.without()}
+            fresh = self.lead_prompt() + "\n\nThe research is done and the answer is written.\n\n" + self.fill("amend", common=False, **given)
+            turn, asked = "amend", self.fill("amend", **given)
+            for limit in (LIMITS["amend"], LIMITS["again"]):
+                value = self.ask_json(turn, turn, "lead", asked, fresh, "edits", lambda v: True, limit)
+                if not value:
+                    break
+                made = [[r["old"], r["new"]] for r in done if not r["refused"]]         # asked for the rest, it may give it all again
+                edits = [e for e in value["edits"] if [e.get("old"), e.get("new")] not in made]
+                new, rows = A.repaired(text, edits, None)
+                rows = [dict(r, id=A.word(e, "id"), turn=turn) for r, e in zip(rows, edits)]
+                kept += [k for k in value["kept"] if isinstance(k, dict)] if isinstance(value.get("kept"), list) else []
+                fault = A.correction_fault(new, text)
+                if fault:
+                    rows = [dict(r, refused=r["refused"] or f"all the changes of this turn were discarded: {fault}") for r in rows]
+                    self.not_done(turn, fault)
+                else:
+                    text = new
+                done += rows
+                again = [r for r in rows if r["refused"]]
+                if fault or not again:
+                    break
+                turn, asked = "amend-rest", (
+                    "The other edits are made. These could not be, each one for the reason beside it. Give only these again, in the same form, so that they can: "
+                    "\"old\" has to be copied from the answer as it is with the others made, and with more of its line when the words are repeated. This is the "
+                    "last time, and an edit that belongs to a change made in another place cannot be left out, or the answer would say two things. If one is "
+                    "no longer needed, say why in \"kept\". JSON only.\n" + self.tag("faults", "\n\n".join(
+                        f"{r['id']}: {r['refused']}\nOld: {r['old']}\nNew: {r['new']}" for r in again)))
+                fresh = f"{fresh}\n\n{asked}\n\nThe answer as it stands now:\n" + self.tag("draft", text)
+        self.write("amends.json", {"edits": done, "kept": kept})
+        self.write("amended.md", text)
+
     def find_faults(self):
-        draft, lists = self.read("draft.md"), []
-        self.note_unread(draft)
+        draft, lists = self.read("amended.md"), []
         try:
             lists = self.shop_lists(draft)
         except Exception as err:  # noqa: BLE001 - the other faults are looked for all the same
             self.problem(f"links to lists of shops: {type(err).__name__}: {err}")
         self.write("faults.json", A.faults(draft, A.Pages(self.folder), self.opener(), self.state["language"], lists))
 
-    def note_unread(self, text):
-        """The cited addresses that are not in the store, written down before the check opens them: afterwards nothing tells them apart."""
+    def unread(self, text):
+        """The addresses that a text cites and that neither the author nor a helper was given. The store does not tell it: the
+        reviewers and the last check open pages too."""
         try:
-            pages, before = A.Pages(self.folder), self.maybe("unread.json") or []
-            self.write("unread.json", list(dict.fromkeys(before + [u for _a, _z, u in A.links(text) if pages.get(u) is None])))
+            return S.unread(self.folder, A.Pages(self.folder), [u for _a, _z, u in A.links(text)], A.key)
         except Exception as err:  # noqa: BLE001 - a note never costs the check
             self.problem(f"cited addresses that the author did not read: {type(err).__name__}: {err}")
+            return []
 
     def repair(self):
-        """The simple mode's only other turn, and only when the last check would mark something."""
-        draft, found = self.read("draft.md"), self.json("faults.json")
+        """Asked only when the last check would mark something."""
+        draft, found = self.read("amended.md"), self.json("faults.json")
         text = draft
         if found:
-            shown = A.faults_text(found)
-            fresh = (self.lead_prompt() + "\n\nTHE RESEARCH IS DONE. THIS IS YOUR ANSWER\n" + draft
-                     + "\n\n" + self.fill("repair", common=False, faults=shown))
-            value = self.ask_json("repair", "repair", "lead", self.fill("repair", faults=shown), fresh, "edits", lambda v: True,
-                                  LIMITS["repair"])
+            # The last answer that the session remembers may be a correction that was not taken, or have links that the program wrote out.
+            given = {"draft": draft, "faults": A.faults_text(found),
+                     "without": self.without()}
+            fresh = self.lead_prompt() + "\n\nThe research is done and the answer is written.\n\n" + self.fill("repair", common=False, **given)
+            value = self.ask_json("repair", "repair", "lead", self.fill("repair", **given), fresh, "edits", lambda v: True, LIMITS["repair"])
             if value:
                 new, rows = A.repaired(draft, value["edits"], [f["url"] for f in found])
                 fault = A.correction_fault(new, draft)
@@ -736,7 +931,7 @@ class Run:
                     self.not_done("repair", fault)
                 else:
                     text = new
-        self.write("corrected.md", text)
+        self.write("repaired.md", text)
 
     def opener(self):
         """web.open_page for one check, until its time is over."""
@@ -753,11 +948,9 @@ class Run:
         return not (self.maybe("final.json") or {"ran": False})["ran"]
 
     def check(self):
-        """Steps 5 and 6: report.md first, so that nothing after it can cost the answer."""
-        text = self.still(self.read("corrected.md"))
-        self.write("corrected.md", text)
-        if not self.review:
-            self.note_unread(text)
+        """report.md first, so that nothing after it can cost the answer."""
+        text = self.still(self.read("repaired.md"))
+        self.write("repaired.md", text)
         got = A.final_check(text, self.folder, self.opener(), self.state["language"])
         self.write("report.md", got.pop("text"))
         if not A.links(self.read("report.md")):
@@ -775,15 +968,15 @@ class Run:
             # The record repeats words of the answer: none of them may load an image either.
             self.write(name, A.inert(value) if name == "checks.md" else value)
 
-    def author_and_checkers(self):
-        try:
-            self.together([(self.step, "draft", "draft.md", self.research), (self.step, "gaps-1", "expected.json", self.blind_list)])
-        finally:
-            self.drafted.set()
+    def author_and_reviewers(self):
+        self.together([(self.step, "start", "choice.json", self.begin), (self.step, "gaps-1", "expected.json", self.blind_list)])
+        if self.has("choice.json"):
+            self.step("sweep", "sweep.json", self.sweep)
+        self.step("draft", "draft.md", self.research)
         self.need_draft()
         self.step("prepare", "statements.json", self.prepare)
-        self.together([(self.step, f"citations-{n}", f"citations-{n}.json", lambda n=n: self.citations(n)) for n in self.packets()]
-                      + [(self.step, "refuter", "refutation.json", self.refute), (self.step, "gaps-2", "gaps.json", self.find_gaps)])
+        self.together([(self.step, "facts", "facts.json", self.facts), (self.step, "gaps-2", "gaps.json", self.find_gaps)]
+                      + [(self.step, f"left-out-{n}", f"left-out-{n}.json", lambda n=n: self.left_out(n)) for n in self.parts()])
 
     def need_draft(self):
         if not self.has("draft.md"):
@@ -792,44 +985,54 @@ class Run:
                 self.save_state()
             raise Stop("error", "there is no draft: " + cause)
 
-    def choose_again(self):
-        """A choice of sources that failed, as in an outage, is made by the next `go`, while the author has begun nothing."""
+    def try_again(self):
+        """What failed, as in an outage, is asked again by the next `go` while it is still of use: the first turns, until the author has begun
+        its research, and the reviewers of each look, until its objections are put together."""
         turns = self.state["turns"]
-        if self.has("draft.md") or any(c.get("reached") for c in turns.get("lead", {}).get("calls", [])):
-            return
+        if "lead" in turns:
+            self.settle("lead")                                      # killed in the middle of it, the author had begun
+        begun = self.has("draft.md") or any(c.get("reached") for c in turns.get("lead", {}).get("calls", []))
         with self.lock:
-            for turn in ("choice", "choice-again"):
-                if turns.get(turn, {}).get("status") == "failed":
-                    turns[turn].update(status="open", reason="", since=len(turns[turn]["calls"]))
-                    self.state["not_done"].pop("choice", None)
+            for turn, data in turns.items():
+                step = turn.removesuffix("-again")
+                told = "objections-2.json" if step in ("lost", *WHOLE) else "objections.json"
+                late = begun if step in ("start", "gaps-1") else data["session"] == "lead" or self.has(told)
+                if data["status"] == "failed" and not late:
+                    data.update(status="open", reason="", since=len(data["calls"]))
+                    self.state["not_done"].pop(step, None)
             self.save_state()
 
     def go(self):
-        if self.review:
-            self.together([(self.author_and_checkers,)] + [(self.scout, n) for n in SCOUTS if self.state.get("scouts")])
-            self.step("objections", "objections.json", self.gather, default=[])
-            self.step("correction", "replies.json", self.correct, default=[])
-        else:
-            self.choose_again()
-            self.step("choice", "choice.json", self.choose)
-            if self.has("choice.json"):
-                self.step("sweep", "sweep.json", self.sweep)
-            self.step("draft", "draft.md", self.research)
-            self.need_draft()
-            self.step("faults", "faults.json", self.find_faults, default=[])
-            self.step("repair", "corrected.md", self.repair)
+        self.try_again()
+        self.author_and_reviewers()
+        self.step("objections", "objections.json", self.gather, default=[])
+        self.step("correction", "replies.json", self.correct, default=[])
         if not self.has("corrected.md"):
             self.write("corrected.md", self.read("draft.md"))
+        self.second_look()
+        self.step("faults", "faults.json", self.find_faults, default=[])
+        self.step("repair", "repaired.md", self.repair)
+        if not self.has("repaired.md"):
+            self.write("repaired.md", self.read("amended.md"))
         if self.unchecked() and self.has("final.json"):          # it failed in an earlier `go`
             os.remove(self.path("final.json"))
         with self.lock:
             self.state["not_done"].pop("final", None)
         self.step("final", "final.json", self.check)
         if not self.has("report.md"):
-            self.write("report.md", self.read("corrected.md"))
+            self.write("report.md", self.read("repaired.md"))
         self.state["status"] = "complete"
         self.deliver()
         self.save_state()
+
+    def second_look(self):
+        corrected = self.read("corrected.md") != self.read("draft.md")
+        self.together([(self.step, "lost", "lost.json", self.lost)] * corrected
+                      + [(self.step, name, name + ".json", lambda name=name: self.look_whole(name)) for name in WHOLE])
+        self.step("objections-2", "objections-2.json", self.gather_again, default=[])
+        self.step("amend", "amended.md", self.amend)
+        if not self.has("amended.md"):
+            self.write("amended.md", self.read("corrected.md"))
 
     def together(self, jobs):
         """Jobs at the same time. All end before anything is raised; a usage limit speaks first."""
@@ -862,7 +1065,7 @@ class Run:
         return [dict(c, turn=t) for t, data in self.state["turns"].items() for c in data["calls"]]
 
     def reach(self):
-        """How far the run went, to compare one with scouts and one without: calls to each connected source, and pages read."""
+        """How far the run went: calls to each connected source, and pages read."""
         used = {}
         for line in load_lines(self.path("requests.jsonl")):
             try:
@@ -875,7 +1078,7 @@ class Run:
             p["doc"] for p in A.Pages(self.folder).by_key.values() if p.get("state") == "ok"})}
 
     def lengths(self):
-        """Words without the list of sources: the lead was given the draft's as its ceiling. They are told, never enforced."""
+        """Words without the list of sources, to be told: nothing limits them."""
         return {name: A.length(self.read(file)) for name, file in (("draft", "draft.md"), ("final", "report.md")) if self.has(file)}
 
     def sources(self):
@@ -883,45 +1086,40 @@ class Run:
         cited = {A.key(u) for _a, _z, u in A.links(self.read("report.md"))}
         pages = A.Pages(self.folder)
         return W.record(self.maybe("choice.json") or {}, self.maybe("sweep.json") or [], W.found_by(self.folder),
-                        lambda url: pages.state(url) == "ok", lambda url: A.key(url) in cited)
+                        lambda url: pages.state(url) == "ok", lambda url: A.key(url) in cited, lambda url: pages.state(url) in ("blocked", "dead", "error"))
 
     def report(self):
         calls = self.calls()
         return {"schema": "triangulate-run-report/1", "run": self.state["run"], "status": self.state["status"],
-                "language": self.state["language"], "mode": "review" if self.review else "simple", "scouts": bool(self.state.get("scouts")), "reach": self.reach(),
-                **({} if self.review else {"sources": self.sources(), "sources_on": self.state.get("sources_on") or []}),
+                "language": self.state["language"], "reach": self.reach(), "read_again": self.state.get("read_again"),
+                "sources": self.sources(), "sources_on": self.state.get("sources_on") or [],
                 "words": self.lengths(), **totals(calls), "sessions": len({c["session_id"] for c in calls}),
-                "helpers": sum(c.get("helpers") or 0 for c in calls), "not_done": self.state["not_done"],
+                "helpers": sum(c.get("helpers") or 0 for c in calls), "places": self.places(calls), "not_done": self.state["not_done"],
                 "problems": self.state["problems"], "calls": [
                     {k: c.get(k) for k in ("turn", "session", "session_id", "resume", "status", "started", "seconds", "turns",
                                            "helpers", "cost_usd", "counted_usd", "models")} for c in calls]}
 
-    def scouts_text(self):
-        if not self.state.get("scouts"):
-            return ["This run had no scouts."]
-        out = []
-        for n in SCOUTS:
-            first, second = self.maybe(f"scout-{n}.json"), self.maybe(f"scout-{n}-draft.json")
-            if first:
-                out.append(f"- Scout {n}: {len(first['finds'])} finds, " + (
-                    f"{len(second['new'])} new for the draft." if second else "not compared with the draft."))
-                out += [f"  - Nothing useful in {A.word(t, 'source')}: {' '.join((A.word(t, 'words') + ' ' + A.word(t, 'result')).split())}"
-                        for t in first.get("tried") or [] if isinstance(t, dict)]
-        found = self.maybe("confirms.json") or []
-        good = [c for c in found if not c["against_it"]]
-        looked = any(self.has(f"scout-{n}-draft.json") for n in SCOUTS)
-        out += ["", "Said also by another origin, found without knowing the draft:" if good else "No other origin was found that says "
-                "the same as the draft." if looked else "The finds of the scouts were not compared with the draft."]
-        out += [f"- {', '.join(c['statements'])}: {c['url']} ({' '.join(c['origin'].split())})" for c in good]
-        out += [f"- Not counted, {c['against_it']}: {c['url']}" for c in found if c["against_it"]]
-        return out
+    def places(self, calls):
+        """{kind of place: how many helpers of its own searched it}."""
+        return {p: sum((c.get("places") or {}).get(p, 0) for c in calls) for p in PLACES}
+
+    def places_text(self):
+        looked = self.places(self.calls())
+        return [f"- {p}: {f'{n} helper' + 's' * (n > 1) if n else 'no helper of its own'}." for p, n in looked.items()]
+
+    def sentences(self, ids, most=6):
+        """The sentences of the draft that a line of the record speaks of: a number alone tells nothing to who reads it."""
+        words = {s["id"]: A.opening(s["text"]) for s in self.maybe("statements.json") or []}
+        return ", ".join(f'{i} "{words[i]}"' if words.get(i) else i for i in ids[:most]) + f" and {len(ids) - most} more" * (len(ids) > most)
 
     def sources_text(self):
         out = []
         for name, s in self.sources().items():
-            out.append(f"- {name}: {len(s['queries'])} queries of the program and {s['queries_of_the_author']} of the author, "
+            others = f" and {s['queries_of_the_others']} of the reviewers" if s["queries_of_the_others"] else ""
+            out.append(f"- {name}: {len(s['queries'])} queries of the program{',' if others else ' and'} {s['queries_of_the_author']} of the author{others}, "
                        + (f"{s['not_sent']} more not sent because its calls were spent, " if s["not_sent"] else "") +
-                       f"{s['results']} results, {len(s['opened'])} pages read, {len(s['cited'])} cited, of those that it found.")
+                       f"{s['results']} results, {len(s['opened'])} pages read, " + (f"{len(s['did_not_open'])} that did not open, " if s["did_not_open"] else "") +
+                       f"{len(s['cited'])} cited, of those that it found.")
             out += [f"  - {q['words']}: {q['status']}" for q in s["queries"] if q["status"] != "ok"]
         return out
 
@@ -930,12 +1128,32 @@ class Run:
             f"- {'Not taken, ' + r['refused'] if r['refused'] else 'Repaired'}. It said: {' '.join(r['old'].split())} "
             f"{'Proposed' if r['refused'] else 'Now'}: {' '.join(r['new'].split())}" for r in self.maybe("repairs.json") or []]
 
+    def second_text(self):
+        """What the readers of the corrected answer said, and what the author did with each thing."""
+        amends, out = self.maybe("amends.json") or {"edits": [], "kept": []}, []
+        numbers = lambda row: {"R-%02d" % int(n) for n in re.findall(r"\d+", A.word(row, "id"))}  # noqa: E731
+        edits, kept = [(numbers(e), e) for e in amends["edits"]], {i: " ".join(A.word(k, "reason").split()) for k in amends["kept"] for i in numbers(k)}
+        told = lambda e: (f"  - {'Not taken, ' + e['refused'] + '.' if e['refused'] else 'Changed.'} It said: {' '.join(e['old'].split())} "  # noqa: E731
+                          f"{'Proposed' if e['refused'] else 'Now'}: {' '.join(e['new'].split())}")
+        items = self.maybe("objections-2.json") or []
+        for o in items:
+            own = [e for i, e in edits if o["id"] in i]
+            good = {e["turn"] for e in own if not e["refused"]}
+            left = [e for e in own if e["refused"]] and not ("amend-rest" in good and all(e["turn"] == "amend" for e in own if e["refused"]))
+            said = ("CORRECTED IN PART" if left else "corrected") if good else f"kept: {kept[o['id']]}" if o["id"] in kept else (
+                "NOT CORRECTED" if own else "NO REPLY")
+            out.append(f"- {o['id']} ({o['from']}) {' '.join((o['problem'] + ' ' + o['evidence']).split())} -> {said}")
+            out += [told(e) for e in own]
+        others = [e for i, e in edits if not i & {o["id"] for o in items}]
+        return out + ["- Changes that name no objection:"] * bool(others) + [told(e) for e in others]
+
     def compared_text(self, pages):
         """How much the last check could compare, so that a quote that it cannot see is not taken for a good one."""
         if self.unchecked():
             return ["- Nothing was compared: the last check did not run."]
-        got = A.compared(self.read("corrected.md"), pages)
+        got = A.compared(self.read("repaired.md"), pages)
         out = [f"- Links: {got['links']} addresses. Quotes of the list of sources compared with their pages: {got['quotes']}."]
+        out += [f"- Quotes compared only with what a search engine gave of their page: {got['given']}."] * bool(got["given"])
         if not got["listed"]:
             out.append("- NO LIST OF SOURCES WAS RECOGNISED in the answer: none of its quotes was compared.")
         return out + ["- Sources of the list without a quote that could be compared: " + ", ".join(got["without"]) + "."] * bool(got["without"])
@@ -967,42 +1185,38 @@ class Run:
     def checks_text(self):
         rows, final = self.maybe("statements.json") or [], self.maybe("final.json") or {"ran": False, "changes": [], "notes": []}
         items, replies = self.maybe("objections.json") or [], {r["id"]: r for r in self.maybe("replies.json") or []}
-        results = [r for n in self.packets() for r in (self.maybe(f"citations-{n}.json") or {"results": []})["results"]]
-        counts = {v: sum(r["verdict"] == v for r in results) for v in A.VERDICTS}
-        judged = len({r["id"] for r in results if r["verdict"] in A.AGAINST_A_SOURCE})
-        sent = {s["id"] for s in A.judged(rows)} if self.packets() else set()
-        silent, over = len(sent - {r["id"] for r in results}), len(rows) - len(sent) if sent else 0
+        facts = [v for f in (self.maybe("facts.json") or {"facts": []})["facts"] if (v := A.verdict_of(f)) in A.FACTS]
+        parts = self.parts()
         pages = A.Pages(self.folder)
-        before = {A.plain(s["text"]) for s in rows}
-        new = sum(A.plain(s["text"]) not in before for s in A.statements(self.read("corrected.md"), pages)) if rows else None
+        before = {A.sense(s) for s in rows}
+        new = sum(A.sense(s) not in before for s in A.statements(self.read("repaired.md"), pages)) if rows else None
         total = totals(self.calls())
-        out = ["# Checks", "", "## What was judged", ""] + ([
-               f"- Sentences of the draft: {len(rows)}. Judged against their sources: {judged}. Not judged against one (none given, none needed or "
-               f"not read): {len(rows) - judged}.",
-               *[f"- Of these, sent to a checker that gave no verdict: {silent}."] * bool(silent),
-               *[f"- Of these, sent to no checker, because they take {len(sent)} at most: {over}."] * bool(over),
-               "- Verdicts: " + ", ".join(f"{v} {n}" for v, n in counts.items() if n) + "." if results else "- No verdicts.",
-               f"- Sentences new or changed after the correction, seen only by the program: {'unknown' if new is None else new}."]
-            if self.review else ["- Simple mode: no other agent read this answer." + (
-                "" if self.unchecked() else " The program compared its links, and the quotes in its list of sources, with the pages. Words "
-                "quoted only in the text were not compared.")])
+        out = ["# Checks", "", "## What was judged", "",
+               f"- Sentences of the draft: {len(rows)}. No agent compared each one with its source: only the facts and sums that decide.",
+               f"- Facts and sums that decide, looked at again: {len(facts)}" + (" (" + ", ".join(
+                   f"{v} {n}" for v in A.FACTS if (n := facts.count(v))) + ")") * bool(facts) + ".",
+               f"- Given to those who look for what the answer leaves out: {self.state.get('read_again') or 'nothing'}."
+               + f" Parts read: {sum(self.has(f'left-out-{n}.json') for n in parts)}." * bool(parts),
+               f"- Sentences new or changed after the draft, seen only by the program: {'unknown' if new is None else new}."]
+        out += [] if self.unchecked() else ["- The program compared the links of the answer, and the quotes in its list of sources, with the pages. Words "
+                                            "quoted only in the text were not compared."]
         out += ["- Words without the list of sources: " + ", ".join(f"{name} {n}" for name, n in self.lengths().items()) + "."]
         out += self.compared_text(pages)
         out += [f"- NOT DONE, {step}: {' '.join(reason.split())}" for step, reason in self.state["not_done"].items()]
         out += [f"- Note: {' '.join(p.split())}" for p in self.state["problems"]]
-        out += ["", "## Objections and replies", ""] if self.review else ["", "## Places that failed, and what the author did", ""] + (
-            self.repairs_text() or ["None."])
+        out += ["", "## Objections and replies", ""] + (["The numbers S- are of the sentences of the draft, draft.md, here with their first "
+                                                         "words.", ""] if items else ["None."])
         for o in items:
             r = replies.get(o["id"])
             said = f"{r['reply']}: {r['reason']}" if r else "NO REPLY"
-            out.append(f"- {o['id']} ({o['from']}; {', '.join(o['statements'][:6]) or 'whole answer'}) {' '.join(o['problem'].split())} "
+            out.append(f"- {o['id']} ({o['from']}; {self.sentences(o['statements']) or 'whole answer'}) {' '.join(o['problem'].split())} "
                        f"{o['url']} -> {said}")
-        if self.review:
-            out += ([] if items else ["None."]) + ["", "## Scouts", ""] + self.scouts_text()
-        else:
-            out += ["", "## Connected sources", ""] + (self.sources_text() or ["None was searched."])
-            out += ["", "## Cited addresses that the author did not read with the program, under that address", ""] + (
-                ["- " + u for u in self.maybe("unread.json") or []] or ["None."])
+        out += ["", "## Second look: at the corrected answer", ""] + (self.second_text() or ["None."])
+        out += ["", "## Places that failed after the correction, and what the author did", ""] + (self.repairs_text() or ["None."])
+        out += ["", "## Connected sources", ""] + (self.sources_text() or ["None was searched."])
+        out += ["", "## Kinds of place that the helpers searched", ""] + self.places_text()
+        out += ["", "## Cited addresses that the author did not read with the program, under that address", ""] + (
+            ["- " + u for u in self.unread(self.read("report.md"))] or ["None."])
         out += ["", "## Changes made by the program", ""]
         if not final["ran"]:
             out.append(f"THE LAST CHECK DID NOT RUN ({final.get('error') or 'unknown cause'}): the corrected answer was delivered as it "
@@ -1012,25 +1226,30 @@ class Run:
         out += [f"- Not checked: {n['url']} ({n['note']})" for n in final["notes"]]
         out += ["None."] if final["ran"] and not final["changes"] and not final["notes"] else []
         out += ["", "## Links to the front page, a search or a category of " + self.shops() + ", not to a product", ""] + (self.shop_lists_text() or ["None."])
-        counted = [(url, row) for url, held in pages.tables.items() for row in held.values()]
+        counted, own = [(url, row) for url, held in pages.tables.items() for row in held.values()], S.counted(self.folder)
         said = {name: f"\n  - What the author says of it, which no program compared: {line}" for name, line in A.said_of_tables(
             self.read("report.md")).items()}
         out += ["", "## Counted in data files", ""] + (list(dict.fromkeys(
             f"- {row['id']}: {row['command']} ({row['counts']}; read as: {'; '.join(row['assumed'])}"
-            + (f"; notes: {'; '.join(row['notes'])}" if row["notes"] else "") + ")" + said.get(row["id"], "") for _url, row in counted)) or ["None."])
+            + (f"; notes: {'; '.join(row['notes'])}" if row["notes"] else "") + ")"
+            + ". Counted by a reviewer, not by the author" * (row["id"] not in own) + said.get(row["id"], "") for _url, row in counted)) or ["None."])
         cited = {id(p): p for _a, _z, u in A.links(self.read("report.md")) if (p := pages.get(u)) and p.get("archived_at")}
         out += ["", "## Archived copies that the answer cites", ""] + ([
             f"- {p.get('address')}: a copy of {p['archived_at']}, not the page of today" for p in cited.values()] or ["None."])
+        through = [p for p in {p["doc"]: p for p in pages.by_key.values()}.values() if p.get("refused_with")]
+        cited = {p["doc"] for _a, _z, u in A.links(self.read("report.md")) if (p := pages.get(u))}
+        out += ["", "## Pages that refuse programs, of which only the extract of a search engine was read", ""] + ([
+            f"- {p.get('address')}: {'the answer cites it' if p['doc'] in cited else 'not cited'}. {p.get('reason')}" for p in through] or ["None."])
         out += ["", "## Pages that could not be read", ""]
         seen = {p["doc"]: p for p in pages.by_key.values()}
         refused = [p for p in seen.values() if p.get("state") != "ok"]
         out += [f"- {p.get('state')}: {p.get('address')} {p.get('reason') or ''}".rstrip() for p in refused] or ["None."]
         out += [f"- Read in an archived copy of {p['archived_at']}: {p.get('address')}" for p in seen.values() if p.get("archived_at")]
-        notes = [v["notes"] for name in ["expected.json", "refutation.json", "gaps.json"] + [
-            f"scout-{n}{turn}.json" for n in SCOUTS for turn in ("", "-draft")] + [
-            f"citations-{n}.json" for n in self.packets()] if isinstance(v := self.maybe(name), dict) and A.word(v, "notes")]
-        if self.review:
-            out += ["", "## Notes of the checkers", ""] + ([f"- {' '.join(n.split())}" for n in notes] or ["None."])
+        until = youtube_until(self.folder)
+        out += ["", "## Data of YouTube, to be deleted", "", f"Its interface was used, with your key. Its terms let nobody keep what it gives for more "
+                f"than 30 days: by {until}, delete the folder of this research, {self.project}, and the copy of its sessions that Claude Code keeps "
+                "under ~/.claude/projects/. You may keep the answer in another place, without what it quotes from YouTube."] * bool(until)
+        out += ["", "## Notes of the reviewers", ""] + ([f"- {who}: {' '.join(note.split())}" for who, note in self.notes() + self.second_notes()] or ["None."])
         out += ["", "## Cost and time", "", f"{total['cost_usd']:.2f} USD, {total['minutes']} minutes of the sessions one after another, "
                 f"{total['elapsed_minutes']} from the first to the last."]
         if total["cost_without_result"]:
@@ -1070,8 +1289,9 @@ def totals(calls):
 
 # ---------------------------------------------------------------- commands
 
-def open_run(project, request, language, review=False, scouts=False, new=False):
-    """The last run of this request, finished or not, or a new one (always, with new); and the lock that this process holds on it."""
+def open_run(project, request, language, new=False):
+    """The last run of this request, finished or not, or a new one (always, with new); and the lock that this process holds on it.
+    What another version left unfinished is not gone on with: its files have other steps under the same names."""
     base = os.path.join(project, "tmp", "triangulate")
     os.makedirs(base, exist_ok=True)
     held = open(os.path.join(base, "run.lock"), "a", encoding="ascii")
@@ -1080,32 +1300,45 @@ def open_run(project, request, language, review=False, scouts=False, new=False):
     except BlockingIOError:
         raise SystemExit("STOP: a run of this project is already going") from None
     mark = hashlib.sha256(request.encode("utf-8", "replace")).hexdigest()
-    folder = None
+    folder = left = None
     for name in sorted(filter(RUN_ID.match, os.listdir(base)), reverse=True):
         path = os.path.join(base, name)
         if not os.path.isfile(os.path.join(path, "state.json")):
             folder = folder or path            # killed before its first line: nothing is lost by using it
         elif not new and hashlib.sha256(load(os.path.join(path, "request.md")).encode("utf-8", "replace")).hexdigest() == mark:
             run = Run(path, project, language)
-            if review and not run.review:
-                raise SystemExit("STOP: the run of this request was begun in the simple mode; one with the review needs another folder (--folder)")
-            if review and not scouts and run.state.get("scouts"):
-                raise SystemExit("STOP: the run of this request was begun with scouts; one without them needs another folder (--folder)")
-            return run, held                   # what was chosen at its start holds until its end
+            if run.finished():
+                return run, held
+            if run.ours():
+                run.state["language"] = language or run.state["language"]
+                run.save_state()
+                return run, held
+            left = path
+            break
     if folder is None:
         folder = os.path.join(base, datetime.now().strftime("%Y%m%d-%H%M%S-") + "".join(
             random.choices("0123456789abcdefghijklmnopqrstuvwxyz", k=4)))
         os.makedirs(folder)
     save(os.path.join(folder, "request.md"), request)
-    return Run(folder, project, language, review, scouts), held
+    run = Run(folder, project, language)
+    if left:
+        said = "an earlier version of this program left a research of the same request unfinished, and this one began again: " + left
+        run.problem(said)
+        print(f"{said}\nIt costs as a new one. Ctrl+C stops it.", file=sys.stderr, flush=True)
+    return run, held
 
 
 def ending(run, said):
     """The last words on the screen: where the answer is, and what makes it less than it seems."""
     undone = [step for step in run.state["not_done"] if step != "final"]          # that one has its own line
     told = ["NOT ALL WAS DONE: " + ", ".join(undone) + ". See NOT DONE in checks.md."] * bool(undone)
-    told += ["The answer is the draft, without the correction: the objections are in checks.md."] * ("correction" in undone)
-    told += [NO_SOURCE] * (NO_SOURCE in run.state["problems"]) + [NOT_CHECKED] * run.unchecked()
+    changed = any(not e["refused"] for e in (run.maybe("amends.json") or {"edits": []})["edits"])
+    told += ["The answer is the draft, without the correction" + ", with only the small changes of the second look" * changed
+             + ": the objections are in checks.md."] * ("correction" in undone)
+    told += [NO_SOURCE] * (NO_SOURCE in run.state["problems"])
+    until = youtube_until(run.folder)
+    told += [f"It holds data of YouTube, which may be kept until {until}: see checks.md."] * bool(until)
+    told += [NOT_CHECKED + " The same command tries it again, without cost." * run.ours()] * run.unchecked()
     return "\n".join([said + run.path("report.md")] + told)
 
 
@@ -1145,7 +1378,7 @@ def work_of(run, work, done):
     try:
         return finish(run, done(work()))
     except Stop as err:
-        kind = "usage limit" if err.kind == "usage-limit" else err.kind
+        kind = "usage limit or account" if err.kind == "usage-limit" else err.kind
         return finish(run, f"{kind}: {err}\nWhat is finished is saved; the same command goes on.", err.kind)
     except Exception as err:  # noqa: BLE001 - the stream must end with its result
         run.problem(f"{type(err).__name__}: {err}")
@@ -1158,22 +1391,22 @@ def cmd_go(a):
     request = load(a.request or os.path.join(a.project, "request.md"))
     if not request.strip():
         raise SystemExit("STOP: the request is empty")
-    run, _held = open_run(a.project, request, a.language, a.review, a.review and not a.no_scouts)
+    run, _held = open_run(a.project, request, a.language)
     if a.keep_request:                             # only now: a command that is refused leaves the one that was there
         save(os.path.join(a.project, "request.md"), request)
-    if run.state["status"] == "complete" and run.has("report.md") and run.has("run-report.json") and not run.unchecked():
+    if run.finished():
         return finish(run, ending(run, "Finished before: "))
     return work_of(run, run.go, lambda _n: ending(run, "The answer is in "))
 
 
 PROBE = """This is a test of your tools, not a question to research. Do each step once, in this order, and go on when one is refused.
 1. Keep this word in mind: walnut.
-2. Run the `sources` command.
+2. Run the `sources` command, and then `calc` with '540 / 6'.
 3. Run the `read` command with 'https://example.com/'.
 4. Run this with Bash: ls
 5. Search the web once for: example domain
-6. Launch one helper with the Agent tool. Copy the paragraphs above into its prompt and ask it to do steps 2, 3 and 4 once each, and to reply with the names of all its tools and with what was refused.
-Reply with JSON only: {"steps":[{"step":2,"worked":true,"note":"..."}],"my_tools":["..."],"helper_tools":["..."],"helper_refused":["..."]}"""
+6. Launch one helper with the Agent tool (subagent_type "studies"). Ask it to do steps 2, 3 and 4 once each, and to reply with the names of all its tools, with what was refused and with the sentence of its rules that comes just after the one with today's date. Do not tell it that sentence.
+Reply with JSON only: {"steps":[{"step":2,"worked":true,"note":"..."}],"my_tools":["..."],"helper_tools":["..."],"helper_refused":["..."],"helper_rules":"the sentence that it gave"}"""
 
 
 def probe_line(first, second):
@@ -1184,9 +1417,10 @@ def probe_line(first, second):
         said = {"steps": []}
     worked = {s.get("step"): s.get("worked") for s in said["steps"]}
     failed = [what for step, what, wanted in (
-        (2, "the list of the sources", True), (3, "reading a page", True), (4, "the refusal of `ls`", False), (5, "the search of the web", True),
+        (2, "the list of the sources or `calc`", True), (3, "reading a page", True), (4, "the refusal of `ls`", False), (5, "the search of the web", True),
         (6, "a helper", True)) if worked.get(step) is not wanted]
     failed += [] if said.get("helper_refused") else ["the refusal of `ls` to the helper"]
+    failed += [] if "inside a program" in str(said.get("helper_rules")).lower() else ["the rules of the helper"]
     failed += [] if "walnut" in (second or "").lower() else ["going on with the same session"]
     return ("NOT ALL WORKED: " + ", ".join(failed) + "." if failed else "ALL WORKED.") + " The details are above."
 
@@ -1197,7 +1431,7 @@ def cmd_probe(a):
     run, _held = open_run(a.project, "PROBE\n", "en", new=True)
 
     def work():
-        prompt = fill("common", run.state["date"], common=False) + "\n\n" + PROBE
+        prompt = run.fill("common", common=False) + "\n\n" + PROBE
         first = run.ask("lead", "lead", prompt, prompt, 600, must=True)
         second = run.ask("lead-again", "lead", "Which word did I ask you to keep in mind? Reply with that word only.", prompt, 300)
         used, init, refused = {}, {}, []
@@ -1234,12 +1468,8 @@ def main(argv=None):
         if name == "go":
             p.add_argument("--request")
             p.add_argument("--keep-request", action="store_true", help="write it in the project's request.md, for a `go` without --request")
-            p.add_argument("--language", default="en")
-            p.add_argument("--review", action="store_true", help="with scouts, checkers and a correction")
-            p.add_argument("--no-scouts", action="store_true", help="the review without the two scouts")
+            p.add_argument("--language", help="of the words that the program adds to the answer (en); a run that goes on keeps the one it had")
     a = ap.parse_args(argv)
-    if a.cmd == "go" and a.no_scouts and not a.review:
-        ap.error("--no-scouts goes with --review")
     return {"go": cmd_go, "probe": cmd_probe}[a.cmd](a)
 
 

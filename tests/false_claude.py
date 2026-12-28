@@ -1,8 +1,8 @@
 """A false `claude` for the tests: it answers like a session, by the prompt it gets, and fails where FALSE_PLAN says.
 
 FALSE_DIR holds what it keeps: calls.jsonl (one line for each launch) and one file for each session. FALSE_PLAN is a list of
-{"at": <part>, "do": <fault>, "times": <n>}; the parts are lead, gaps-1, gaps-2, citations, refuter, correction, replies,
-scout-1, scout-2, scout-1-draft, scout-2-draft; and, of the simple mode, choice and repair.
+{"at": <part>, "do": <fault>, "times": <n>}; the parts are start, gaps-1, lead, facts, left-out, gaps-2, correction,
+replies, lost, agrees, person, amend and repair.
 """
 import fcntl
 import json
@@ -19,20 +19,22 @@ SHORT = "## Short answer\n\nThe figure is 12 ([a](https://a.org/1)). SECRET-DRAF
 SOURCES = '\n\n## Sources\n\n- [a](https://a.org/1)\n  - "The figure of the study was 12 in the whole group"\n  - "Words that this page never said to anybody"\n'
 DRAFT = SHORT + "## Detail\n\nAnother figure is 13 ([b](https://b.org/2)). " + "A sentence without source that explains. " * 6 + SOURCES
 FIXED = DRAFT.replace("Another figure is 13", "Another figure, corrected, is 14")
+BRIEF = SHORT + "## Detail\n\nIt is in fewer words." + SOURCES + "\n=====OBJECTIONS=====\nO-01 | corrected | shorter"
+ODD_NAMES = '{"needs":[{"need":"SECRET-NEED","why":"w"}],"sources":[{"id":"The alpha","queries":["alpha one"]}]}'
 
 
 def option(name):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else None
 
 
-def part(known):
-    if "Here is the answer that the other person wrote" in PROMPT:       # a new session is told its finds, an old one has them
-        return "scout-2-draft" if "X-2" in PROMPT or (known or {}).get("part", "").startswith("scout-2") else "scout-1-draft"
-    for mark, name in (("Here are all the connected sources", "choice"),
-                       ("A program compared the links", "repair"), ("Independent reviewers checked", "correction"), ("This is the answer. Compare it", "gaps-2"),
-                       ("Say what a very good answer has to hold", "gaps-1"), ("You check whether sources say", "citations"),
-                       ("You try to prove this answer wrong", "refuter"), ("You are the researcher", "lead"),
-                       ("Your part is the records", "scout-1"), ("Your part is people", "scout-2"),
+def part():
+    for mark, name in (("one short turn in which nothing is searched", "start"),
+                       ("A program compared the links", "repair"), ("Three readers who had no pages", "amend"),
+                       ("You compare two versions of an answer", "lost"), ("You compare the parts of one answer", "agrees"),
+                       ("You read an answer in the place of the person", "person"), ("Reviewers who did not write your draft", "correction"),
+                       ("This is the answer that the other person wrote", "gaps-2"), ("what a very good answer has to hold for this person", "gaps-1"),
+                       ("You check the facts and the sums", "facts"), ("You read again all that the author had", "left-out"),
+                       ("You are the researcher and the only author", "lead"),
                        ("These objections have no reply", "replies"), ("Which word did I ask", "word"),
                        ("This is a test of your tools", "probe")):
         if mark in PROMPT:
@@ -44,41 +46,41 @@ def reply(name, prompt):
     if name == "lead":
         return DRAFT
     if name == "probe":
-        return json.dumps({"steps": [{"step": n, "worked": n != 4, "note": ""} for n in (2, 3, 4, 5, 6)], "helper_refused": ["ls"]})
-    if name == "choice":
-        names = re.findall(r"^(\w+) \(", prompt.split("THE SOURCES")[1].split("THE REQUEST")[0], re.M)
-        return json.dumps({"sources": [{"id": n, "queries": [{"words": n + " one", "lang": "en"}, {"words": n + " two", "lang": "es"}]}
-                                       for n in names if n != "delta"]})
+        return json.dumps({"steps": [{"step": n, "worked": n != 4, "note": ""} for n in (2, 3, 4, 5, 6)], "helper_refused": ["ls"],
+                           "helper_rules": "You work inside a program: nobody can answer."})
+    if name == "start":
+        names = re.findall(r"^(\w+) \(", prompt.split("<sources-")[1].split("</sources-")[0], re.M)
+        return json.dumps({"needs": [{"need": "SECRET-NEED", "why": "w"}], "sources": [
+            {"id": n, "queries": [{"words": n + " one", "lang": "en"}, {"words": n + " two", "lang": "es"}]} for n in names if n != "delta"]})
     if name == "repair":
-        return json.dumps({"edits": [
-            {"old": "Another figure is 13 ([b](https://b.org/2))", "new": "Another figure, corrected, is 14 ([c](https://c.org/3))"},
+        return json.dumps({"edits": [         # of the answer, corrected or not
+            *({"old": f"{said} ([b](https://b.org/2))", "new": "Another figure, corrected, is 14 ([c](https://c.org/3))"}
+              for said in ("Another figure is 13", "Another figure, corrected, is 14")),
             {"old": "A sentence without source that explains. A sentence", "new": "x"}, {"old": "## Detail", "new": "## Everything"}]})
+    if name == "amend":                   # one sentence more in the short answer
+        return json.dumps({"edits": [{"id": "R-01", "old": "SECRET-DRAFT.", "new": "SECRET-DRAFT. SECRET-AMENDED."}],
+                           "kept": [{"id": "R-02", "reason": "both hold"}, {"id": "R-03", "reason": "it is said"}]})
+    if name == "lost":
+        return json.dumps({"lost": [{"what": "SECRET-LOST", "why": "w", "sentence": "Another figure is 13", "serious": True}], "notes": "LOST-NOTE"})
+    if name in ("agrees", "person"):
+        word = {"agrees": "CLASH", "person": "WISH"}[name]
+        return json.dumps({"found": [{"where": "WHERE-" + word, "other": "OTHER-" + word, "problem": "SECRET-" + word, "better": "BETTER-" + word, "serious": True}],
+                           "notes": word + "-NOTE"})
     if name == "gaps-1":
         return '{"points":[{"id":"P-01","point":"SECRET-LIST","why":"w","must":true,"url":""}]}'
     if name == "gaps-2":
         return '{"gaps":[{"point":"P-01","missing":"SECRET-GAP","why_it_matters":"w","serious":true,"url":"","quote":""}],"notes":""}'
-    if name == "citations":
-        ids = re.findall(r"^### (S-\d+)", prompt, re.M)
-        return "```json\n" + json.dumps({"results": [{"id": i, "verdict": "partly" if i == "S-001" else "supported", "second_hand": False,
-                                                      "problem": "SECRET-VERDICT", "url": "https://a.org/1", "quote": ""} for i in ids],
-                                         "notes": ""}) + "\n```"
-    if name == "refuter":
-        return json.dumps({"conclusions": [], "objections": [{"sentence": "Another figure is 13", "problem": "SECRET-REFUTATION", "change": "14",
-                                                              "url": "", "quote": "", "serious": True}], "interests": [], "notes": "n"})
-    if name in ("scout-1", "scout-2"):
-        n = name[-1]
-        return json.dumps({"finds": [{"id": "X-" + n, "point": "SECRET-FIND-" + n, "why": "w", "url": f"https://s{n}.org/1", "quote": "q" * 20,
-                                      "source": "openalex", "kind": "news", "who_gains": ""}],
-                           "tried": [{"source": "zenodo", "words": "w", "result": "nothing useful"}], "notes": ""})
-    if name.startswith("scout-"):
-        n = name[6]
-        return json.dumps({"new": [{"id": "X-" + n, "point": "SECRET-NEW-" + n, "why": "w", "against": n == "2", "sentence": "Another figure is 13",
-                                    "url": f"https://s{n}.org/1", "quote": "", "kind": "news", "who_gains": ""}],
-                           "confirms": [{"sentence": "The figure is 12", "url": f"https://s{n}.org/2", "quote": "The figure of the study was 12",
-                                         "origin": "ORIGIN-" + n}], "notes": ""})
+    if name == "facts":
+        return json.dumps({"facts": [{"sentence": "The figure is 12", "verdict": "holds", "problem": "", "change": "", "url": "", "quote": "",
+                                      "serious": False}, {"sentence": "Another figure is 13", "verdict": "wrong", "problem": "SECRET-FACT",
+                                                          "change": "", "url": "", "quote": "", "serious": True}], "notes": ""})
+    if name == "left-out":
+        return json.dumps({"left_out": [{"what": "SECRET-LEFT", "why": "w", "sentence": "The figure is 12", "against": False,
+                                         "url": "https://a.org/1", "quote": "", "serious": True}], "notes": ""})
     if name == "word":
         return "walnut"
-    ids = list(dict.fromkeys(re.findall(r"\bO-\d\d\b", prompt.split("OBJECTIONS\n")[-1] if name == "correction" else prompt)))
+    ids = list(dict.fromkeys(re.findall(r"\bO-\d\d\b", prompt.split("<objections-")[-1].split("</objections-")[0] if name == "correction"
+                                        else prompt)))
     lines = "\n".join(f"{i} | corrected | done" for i in ids)
     return lines if name == "replies" else FIXED + "\n=====OBJECTIONS=====\n" + lines
 
@@ -106,12 +108,12 @@ def main():
     sid = resumed or option("--session-id")
     card = os.path.join(HOME, sid + ".json")
     known = json.load(open(card, encoding="utf-8")) if os.path.exists(card) else None
-    name = part(known) or (known or {}).get("part") or "unknown"
-    asked = PROMPT if part(known) else (known or {}).get("prompt", "")        # a session remembers what it was asked
+    name = part() or (known or {}).get("part") or "unknown"
+    asked = PROMPT if part() else (known or {}).get("prompt", "")        # a session remembers what it was asked
     fault = fault_of(name)
     with open(os.path.join(HOME, "calls.jsonl"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"part": name, "resume": bool(resumed), "session": sid, "prompt": PROMPT, "args": ARGS, "fault": fault,
-                             "env": {k: v for k, v in os.environ.items() if k.startswith(("TRIANGULATE", "CLAUDE", "ANTHROPIC"))}}) + "\n")
+                             "env": {k: v for k, v in os.environ.items() if k.startswith(("TRIANGULATE", "CLAUDE", "ANTHROPIC", "DISABLE_P"))}}) + "\n")
     if bool(resumed) != (known is not None) or fault == "lost":
         print("No conversation found with session ID " + sid, file=sys.stderr)
         return 1
@@ -130,15 +132,22 @@ def main():
         time.sleep(60)
     if fault == "die":
         os.kill(os.getpid(), signal.SIGKILL)
-    if fault == "kill-parent":
+    if fault == "kill-parent-begun":         # not before the program has kept what this session said
+        folder, end = os.path.join(os.environ["TRIANGULATE_RUN"], "streams"), time.time() + 20
+        while time.time() < end and not any(sid in text and "SECRET-REASONING" in text for text in (
+                open(os.path.join(folder, name), encoding="utf-8").read() for name in os.listdir(folder))):
+            time.sleep(0.02)
+    if fault in ("kill-parent", "kill-parent-begun"):
         os.kill(os.getppid(), signal.SIGKILL)
         time.sleep(60)
     if fault == "error":
         return ended("API Error: 500", error=True)
     text = {"broken": '{"results": [', "empty": "", "no-source": "My helpers are still working.", "short": "Corrected.",
-            "no-replies": FIXED, "no-choice": '{"sources":[]}',
+            "no-replies": FIXED, "brief": BRIEF, "odd-names": ODD_NAMES, "no-choice": '{"needs":[{"need":"n","why":"w"}],"sources":[]}',
+            "only-sources": '{"sources":[{"id":"alpha","queries":["alpha one"]}]}', "names": '{"needs":[{"need":"SECRET-NEED","why":"w"}],"sources":["alpha","beta"]}',
+            "no-queries": '{"needs":[{"need":"SECRET-NEED","why":"w"}],"sources":[{"id":"Alpha"},{"id":"beta","queries":["beta one"]}]}',
             "all": json.dumps({"edits": [{"old": DRAFT, "new": "Corrected."}]}), "none": '{"edits":[]}',
-            "nothing": '{"finds":[],"tried":[],"notes":"NO-SOURCE-FITS"}'}.get(fault, reply(name, asked))
+            "misplaced": '{"edits":[{"id":"R-01","old":"Words that nobody wrote","new":"x"}]}'}.get(fault, reply(name, asked))
     code = ended(text)
     if fault == "slow-end":                 # it replied, and does not end
         time.sleep(60)

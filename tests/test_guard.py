@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -40,6 +41,7 @@ GOOD = (
     WEB + "table 'https://example.org/a.csv'", WEB + "table 'https://example.org/a.zip' --part 'x/a.xlsx' --sheet 'Hoja 1' --header 3",
     WEB + "table 'https://example.org/a' --where 'año=2020..2025' --where 'tipo=a;b|c' --by 'x' --by '#2' --sum 'm3 (total)' --mean 'y' "
     "--min 'z' --max 'z' --share 'z' --times '1000/365' --count --sort 'sum of y' --desc --limit 40 --decimal comma", WEB + "table 'https://example.org/a' --select '$(ls)'",
+    WEB + "calc 'a = 540; (a / 6) * 1.21 - 2 ** 3'", WEB + "calc 'round(1.5, 0); $(ls) `ls`'",
     WEB + "links 'https://example.org/a'", WEB + "sources", WEB + "search eur-lex 'arrecifes de coral' --lang es",
     WEB + "search arxiv 'cost > 5; \"exact words\" `a` $(b) | c \\'",     # between single quotes the shell reads nothing
 )
@@ -65,6 +67,7 @@ BAD = (
     WEB + "links '-x'", WEB + "links 'https://example.org/a' --from 5", WEB + "sources x", WEB + "sources; ls",
     WEB + "search 'arxiv' 'x'", WEB + "search arxiv x", WEB + "search arxiv '--help'", WEB + "search ../x 'x'",
     WEB + "search -h 'x'", WEB + "search arxiv 'x' --lang $(ls)", WEB + "search arxiv 'x' --lang 'es'", WEB + "delete 'x'", WEB,
+    WEB + "calc", WEB + "calc 1+1", WEB + "calc '1+1'; ls", WEB + "calc '-1'", WEB + "calc '1' '2'", WEB + "calc \"$(ls)\"", WEB + "calc '1' > x",
 )
 
 
@@ -106,14 +109,35 @@ class TestGuard(unittest.TestCase):
                 self.assertTrue(denied(raw))
 
     def test_the_other_tools(self):
-        for tool, given, refused in (("WebSearch", {"query": "x"}, False), ("Agent", {"prompt": "x"}, False),
-                                     ("Agent", {"prompt": "x", "isolation": "remote"}, True), ("Agent", None, True),
+        for tool, given, refused in (("WebSearch", {"query": "x"}, False), ("Agent", {"prompt": "x", "subagent_type": "helper"}, False),
+                                     *(("Agent", {"prompt": "x", "subagent_type": place}, False) for place in guard.PLACES),
+                                     ("Agent", {"prompt": "x", "subagent_type": "shops", "isolation": "worktree"}, True),
+                                     ("Agent", {"prompt": "x"}, True), ("Agent", {"prompt": "x", "subagent_type": "general-purpose"}, True),
+                                     ("Agent", {"prompt": "x", "subagent_type": ["helper"]}, True), ("Agent", {"prompt": "x", "subagent_type": "Helper"}, True),
+                                     ("Agent", {"prompt": "x", "subagent_type": "helper", "isolation": "remote"}, True), ("Agent", None, True),
                                      ("WebFetch", {"url": "https://example.org/"}, True), ("Read", {"file_path": "/x"}, True),
                                      ("Write", {"file_path": "/x", "content": "a"}, True), ("Edit", {}, True), ("NotebookEdit", {}, True),
                                      ("Grep", {}, True), ("Glob", {}, True), ("Skill", {}, True), ("mcp__x__y", {}, True),
                                      ("bash", {"command": PAGE}, True)):
             with self.subTest(tool=tool, given=given):
                 self.assertIs(denied(json.dumps({"tool_name": tool, "tool_input": given}).encode("utf-8")), refused)
+
+
+class WhoAsks(unittest.TestCase):
+    def test_it_is_written_down_with_the_words_that_the_program_gets(self):
+        with tempfile.TemporaryDirectory() as run:
+            env = dict(os.environ, TRIANGULATE_RUN=run, TRIANGULATE_WHO="lead")
+            for given in (bash(PAGE + " --find 'a $b \\\\ ñ'"), dict(bash(PAGE), agent_id="a1", session_id="s1"), bash(WEB + "sources"), bash("ls"), {"tool_name": "WebSearch", "tool_input": {}}):
+                subprocess.run([sys.executable, "-I", GUARD], input=json.dumps(given).encode(), env=env, capture_output=True, timeout=30, check=True)
+            with open(os.path.join(run, "askers.jsonl"), encoding="utf-8") as handle:
+                rows = [json.loads(line) for line in handle]
+        self.assertEqual(rows, [{"by": "lead", "agent": " main", "argv": ["read", "https://example.org/a", "--find", "a $b \\\\ ñ"]},
+                                {"by": "lead", "agent": "s1 a1", "argv": ["read", "https://example.org/a"]}])
+
+    def test_a_folder_that_cannot_be_written_denies_nothing(self):
+        done = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps(bash(PAGE)).encode(), env=dict(os.environ, TRIANGULATE_RUN="/proc/1"),
+                              capture_output=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
 
 if __name__ == "__main__":

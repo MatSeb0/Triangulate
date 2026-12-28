@@ -1,8 +1,7 @@
-"""Triangulate: asks Claude to research a question, and checks the answer's links and quotes by program.
+"""Triangulate: asks Claude to research a question, has the answer reviewed by other agents, and checks its links and quotes by program.
 
-  python3 triangulate.py go --request question.txt --language en              one research, or going on with it
-  python3 triangulate.py go --request question.txt --language en --review     the same with other agents that check it
-  python3 triangulate.py probe                                                one short real session, to see that all works
+  python3 triangulate.py go --request question.txt --language en     one research, or going on with it
+  python3 triangulate.py probe                                       one short real session, to see that all works
 
 - --folder is where the research is kept: ~/triangulate-research/<name of the request file> if it is not given.
 - The same command goes on with a research that stopped, and does nothing with one that ended.
@@ -10,11 +9,13 @@
 """
 import argparse
 import contextlib
+import glob
 import json
 import os
 import re
 import shutil
 import sys
+from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -22,6 +23,8 @@ sys.path.insert(0, os.path.join(HERE, "program"))
 import research  # noqa: E402
 
 BASE = os.path.join("~", "triangulate-research")
+KEYS = os.path.join("~", ".config", "triangulate", "keys.env")
+COST = "A wide question may cost about 50 USD at list prices: the last three cost 62, 57 and 38. No amount stops it."
 OURS = {".claude", "events.jsonl", "request.md", "tmp"}      # what the folder of a research holds
 
 
@@ -44,6 +47,24 @@ def prepare(folder):
                          "that file if this program made it")
 
 
+def overdue(folder):
+    """The researches, beside this one or in the usual place, that hold data of YouTube for longer than its terms allow."""
+    today, found = datetime.now(timezone.utc).strftime("%Y-%m-%d"), []
+    for base in dict.fromkeys((os.path.realpath(os.path.expanduser(BASE)), os.path.dirname(folder))):
+        for run in glob.glob(os.path.join(glob.escape(base), "*", "tmp", "triangulate", "*", "")):
+            with contextlib.suppress(OSError, OverflowError):                # a reminder never stops a research
+                if (research.youtube_until(run) or today) < today:
+                    found.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(run)))))
+    return list(dict.fromkeys(found))
+
+
+def keys_unused():
+    """Whether there is a file of keys that the program leaves out because others can read it."""
+    with contextlib.suppress(OSError):
+        return bool(os.stat(os.path.expanduser(KEYS)).st_mode & 0o077)
+    return False
+
+
 def last_result(path, start):
     with open(path, "rb") as fh:
         fh.seek(start)
@@ -60,9 +81,7 @@ def main(argv=None):
         p.add_argument("--folder", help=f"where the research is kept; if not given, a folder in {BASE}")
         if name == "go":
             p.add_argument("--request", help="a text file with the question")
-            p.add_argument("--language", default="en", help="of the few words that the program itself adds to the answer: en, es, pt or fr (en); the answer comes in the language that the request asks for")
-            p.add_argument("--review", action="store_true", help="with scouts, checkers and a correction: slower and dearer")
-            p.add_argument("--no-scouts", action="store_true", help="the review without the two scouts")
+            p.add_argument("--language", help="of the few words that the program itself adds to the answer: en, es, pt or fr (en); the answer comes in the language that the request asks for")
     a = ap.parse_args(argv)
     if a.cmd == "go" and not a.folder and not a.request:
         ap.error("go needs --request, --folder or both")
@@ -80,9 +99,15 @@ def main(argv=None):
     options = [a.cmd, "--project", folder]
     if a.cmd == "go":
         options += ["--request", os.path.abspath(a.request), "--keep-request"] if a.request else []
-        options += ["--language", a.language] + ["--review"] * a.review + ["--no-scouts"] * a.no_scouts
+        options += ["--language", a.language] if a.language else []
     events = os.path.join(folder, "events.jsonl")
-    print(f"Researching in {folder}\nThe events are in {events}. Ctrl+C stops; the same command goes on.", flush=True)
+    if keys_unused():
+        print(f"Your keys are NOT used, because others can read their file. To use them: chmod 600 {KEYS}")
+    if a.cmd == "go" and (old := overdue(folder)):
+        print("These researches hold data of YouTube, which its terms let nobody keep for more than 30 days. Delete them, or what checks.md says:\n"
+              + "\n".join("  " + one for one in old))
+    print("\n".join([f"Researching in {folder}", f"The events are in {events}. Ctrl+C stops; the same command goes on."] + [COST] * (a.cmd == "go")),
+          flush=True)
     with open(events, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(fh):
         start = fh.tell()
         code = research.main(options)

@@ -62,7 +62,8 @@
         "scholarly search",
         "seed works",
         "backward and forward citation chaining",
-        "work metadata"
+        "work metadata",
+        "free copies of a study"
       ],
       "status": "active",
       "last_verified": "2026-11-24",
@@ -71,7 +72,8 @@
         "api.openalex.org"
       ],
       "endpoints": {
-        "openalex_search": "/works"
+        "openalex_search": "/works",
+        "openalex_work": "/works/"
       },
       "budget": {
         "max_calls": null,
@@ -99,6 +101,32 @@
       ],
       "endpoints": {
         "doi_target": "/"
+      },
+      "budget": {
+        "max_calls": null,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "crossref",
+      "layer": "scholarly",
+      "route": "api",
+      "adapter": "apis",
+      "endpoint": "https://api.crossref.org",
+      "key_env": null,
+      "rate_limit": "named by the service in the headers of its answers, lower for who gives no contact address (none is sent)",
+      "terms_note": "metadata free to use",
+      "good_for": [
+        "the DOI of a study from the number of its publisher"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-27",
+      "sources_note": "https://www.crossref.org/documentation/retrieve-metadata/rest-api/",
+      "hosts": [
+        "api.crossref.org"
+      ],
+      "endpoints": {
+        "crossref_doi": "/works"
       },
       "budget": {
         "max_calls": null,
@@ -182,7 +210,8 @@
       ],
       "endpoints": {
         "search": "/entrez/eutils/esearch.fcgi",
-        "summary": "/entrez/eutils/esummary.fcgi"
+        "summary": "/entrez/eutils/esummary.fcgi",
+        "record": "/entrez/eutils/efetch.fcgi"
       },
       "budget": {
         "max_calls": 150,
@@ -539,7 +568,8 @@
         "mathoverflow.net"
       ],
       "endpoints": {
-        "search": "/2.3/search/advanced"
+        "search": "/2.3/search/advanced",
+        "question": "/2.3/questions/"
       },
       "budget": {
         "max_calls": 60,
@@ -573,6 +603,771 @@
         "max_calls": 60,
         "min_interval_s": 2.0
       }
+    },
+    {
+      "id": "x-oembed",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "ways",
+      "endpoint": "https://publish.x.com",
+      "key_env": null,
+      "rate_limit": "none stated",
+      "terms_note": "the interface that X gives to any site for showing one public post, no account asked, attribution: name the author and link the post",
+      "good_for": [
+        "the words of one public post of X"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-27",
+      "sources_note": "https://docs.x.com/x-for-websites/oembed-api",
+      "hosts": [
+        "publish.x.com"
+      ],
+      "endpoints": {
+        "post": "/oembed"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "bluesky",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_bluesky",
+      "endpoint": "https://api.bsky.app",
+      "key_env": null,
+      "rate_limit": "generous and without a number, as the documentation says, too many requests get status 429, its robots file allows crawling with a handful of requests at once",
+      "terms_note": "posts of users, whose wish not to be shown to readers without an account (the label !no-unauthenticated) is kept, the documentation names this address as open without an account, its other one has no search, attribution: link the post and name its author",
+      "good_for": [
+        "short posts of the public on any subject, in many languages, each one what one person tells",
+        "what people say now of a product, a service or an event"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-27",
+      "sources_note": "https://raw.githubusercontent.com/bluesky-social/bsky-docs/main/docs/advanced-guides/rate-limits.md",
+      "hosts": [
+        "api.bsky.app"
+      ],
+      "endpoints": {
+        "search": "/xrpc/app.bsky.feed.searchPosts"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "bluesky-public",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "ways",
+      "endpoint": "https://public.api.bsky.app",
+      "key_env": null,
+      "rate_limit": "generous and without a number, as the documentation says, too many requests get status 429",
+      "terms_note": "the address that the documentation gives for reading what is public without an account, the wish not to be shown to such readers is kept, attribution: link the post and name its author",
+      "good_for": [
+        "the words of one public post of Bluesky, with its thread and its answers"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-27",
+      "sources_note": "https://raw.githubusercontent.com/bluesky-social/bsky-docs/main/docs/advanced-guides/rate-limits.md",
+      "hosts": [
+        "public.api.bsky.app"
+      ],
+      "endpoints": {
+        "thread": "/xrpc/app.bsky.feed.getPostThread"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "lemmy",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_lemmy",
+      "endpoint": "https://lemmy.world",
+      "key_env": null,
+      "rate_limit": "not published, its robots file asks for 60 seconds between requests, which the pages of this host keep too",
+      "terms_note": "posts of users, the terms of the site (legal.lemmy.world/tos) limit the bots that write and say nothing of reading, attribution: link the comment and name its author and community",
+      "good_for": [
+        "comments of users of forums like those of Reddit, mostly in English, each one what one person tells",
+        "one search a minute, that asks for every word: 2 or 3 words"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-27",
+      "sources_note": "https://join-lemmy.org/docs/contributors/04-api.html",
+      "hosts": [
+        "lemmy.world"
+      ],
+      "endpoints": {
+        "search": "/api/v3/search"
+      },
+      "budget": {
+        "max_calls": 10,
+        "min_interval_s": 60.0
+      }
+    },
+    {
+      "id": "keenable",
+      "layer": "web-search",
+      "route": "api",
+      "adapter": "source_keenable",
+      "endpoint": "https://api.keenable.ai",
+      "key_env": "KEENABLE_API_KEY",
+      "rate_limit": "1,000 requests an hour without a key, 100,000 a month with a free one",
+      "terms_note": "its terms speak of internal business purposes and also of personal use only, forbid copying or publishing its results and logging in as a person; it keeps the searches and the address of who asks: no data of a person in the words",
+      "good_for": [
+        "the whole web in any language, forums and networks too, with a long extract of each page",
+        "with site: what users write on sites that refuse programs, as reddit.com or v2ex.com"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://docs.keenable.ai",
+      "hosts": [
+        "api.keenable.ai"
+      ],
+      "endpoints": {
+        "search": "/v1/search/public",
+        "keyed": "/v1/search"
+      },
+      "budget": {
+        "max_calls": 400,
+        "min_interval_s": 1.0
+      }
+    },
+    {
+      "id": "parallel",
+      "layer": "web-search",
+      "route": "api",
+      "adapter": "source_parallel",
+      "endpoint": "https://search.parallel.ai",
+      "key_env": null,
+      "rate_limit": "not published for use without a key",
+      "terms_note": "its terms allow works based on what it gives, for business use; only its search is used, since its reader of pages gives pages behind a CAPTCHA",
+      "good_for": [
+        "the whole web, with long extracts: reviews, forums, blogs and shops that WebSearch does not give"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://docs.parallel.ai/integrations/mcp/search-mcp",
+      "hosts": [
+        "search.parallel.ai"
+      ],
+      "endpoints": {
+        "search": "/mcp"
+      },
+      "budget": {
+        "max_calls": 100,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "chiebukuro",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_chiebukuro",
+      "endpoint": "https://chiebukuro.yahoo.co.jp",
+      "key_env": null,
+      "rate_limit": "not published, the program waits 5 seconds between requests",
+      "terms_note": "questions and answers of users, no interface for programs: the page of results that anyone sees, its robots file asks programs not to read /search and closes the site to some AI crawlers by name, ClaudeBot among them, the pages of the questions are open to the others, attribution: link the question",
+      "good_for": [
+        "what people in Japan ask, tell and answer on any subject of life: home, health, work, money, products",
+        "only words in Japanese, with spaces between them and the subject first: it asks for every word, so 2 to 4"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://chiebukuro.yahoo.co.jp",
+      "hosts": [
+        "chiebukuro.yahoo.co.jp"
+      ],
+      "endpoints": {
+        "search": "/search"
+      },
+      "budget": {
+        "max_calls": 10,
+        "min_interval_s": 5.0
+      }
+    },
+    {
+      "id": "dcinside",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_dcinside",
+      "endpoint": "https://search.dcinside.com",
+      "key_env": null,
+      "rate_limit": "not published, the program waits 5 seconds between requests",
+      "terms_note": "posts of users, no interface for programs: the page of results that anyone sees, the robots file of the search closes it only to GPTBot, that of the posts closes them to some AI crawlers by name, ClaudeBot among them, attribution: link the post and name its forum",
+      "good_for": [
+        "what people in Korea say in forums on products, hobbies, games, money and daily life, in a blunt tone",
+        "only words in Korean, 2 or 3 plain nouns without particles, the subject first"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://search.dcinside.com",
+      "hosts": [
+        "search.dcinside.com"
+      ],
+      "endpoints": {
+        "search": "/post/sort/accuracy/q/"
+      },
+      "budget": {
+        "max_calls": 10,
+        "min_interval_s": 5.0
+      }
+    },
+    {
+      "id": "mastodon",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_mastodon",
+      "endpoint": "https://mastodon.social",
+      "key_env": null,
+      "rate_limit": "300 requests in 5 minutes, as the headers of its answers say",
+      "terms_note": "posts of users, the timelines by hashtag answer without an account, its robots file refuses named crawlers that train models and leaves this path open to the others, authors who did not agree to be found by a search are left out, attribution: link the post and name its author",
+      "good_for": [
+        "short posts of people on many servers, each one what one person tells",
+        "it searches by hashtag among the last posts: begin with the one or two words that people would join as a tag (heat pump, fairphone), then one or two of what matters"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://docs.joinmastodon.org/methods/timelines/#tag",
+      "hosts": [
+        "mastodon.social"
+      ],
+      "endpoints": {
+        "tag": "/api/v1/timelines/tag/"
+      },
+      "budget": {
+        "max_calls": 30,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "steam",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_steam",
+      "endpoint": "https://api.steampowered.com",
+      "key_env": null,
+      "rate_limit": "lower without a key and without a number, too many requests get status 429",
+      "terms_note": "reviews of players, the documentation says that the reviews need no key, the search of the game is the one of the shop and is not documented, attribution: link the review and name Steam, say no endorsement by Valve",
+      "good_for": [
+        "reviews of a computer game by people who played it, with their hours of play",
+        "begin with the name of the game as the shop writes it (Stardew Valley), then one or two words of what matters (multiplayer)"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://partner.steamgames.com/doc/webapi/IUserReviewsService",
+      "hosts": [
+        "api.steampowered.com",
+        "steamcommunity.com"
+      ],
+      "endpoints": {
+        "games": "/IStoreQueryService/SearchSuggestions/v1/",
+        "reviews": "/IUserReviewsService/GetAppReviews/v1/"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "nhtsa",
+      "layer": "government-data",
+      "route": "api",
+      "adapter": "source_nhtsa",
+      "endpoint": "https://api.nhtsa.gov",
+      "key_env": null,
+      "rate_limit": "not published, an answer may take from 2 to 30 seconds and some never come",
+      "terms_note": "public data of the government of the United States, complaints of owners that the office did not check, attribution: name NHTSA",
+      "good_for": [
+        "complaints of owners in the United States about faults of a car, in their words, reports and not proof",
+        "say in English the year, the make and the model, and then the fault in one or two words: 2019 Subaru Forester battery"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://www.nhtsa.gov/nhtsa-datasets-and-apis",
+      "hosts": [
+        "api.nhtsa.gov"
+      ],
+      "endpoints": {
+        "models": "/products/vehicle/models",
+        "complaints": "/complaints/complaintsByVehicle"
+      },
+      "budget": {
+        "max_calls": 20,
+        "min_interval_s": 3.0
+      }
+    },
+    {
+      "id": "openfda-devices",
+      "layer": "government-data",
+      "route": "api",
+      "adapter": "source_openfda_devices",
+      "endpoint": "https://api.fda.gov",
+      "key_env": null,
+      "rate_limit": "without a key 240 requests a minute and 1000 a day",
+      "terms_note": "public domain data of the FDA (CC0), not checked and not for medical decisions, no endorsement may be implied, attribution: name openFDA",
+      "good_for": [
+        "reports of faults and injuries with medical devices in the United States, told by patients and makers, a report does not prove that the device caused it",
+        "in English, begin with the kind or the name of the device, then the fault in one or two words: insulin pump alarm"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://open.fda.gov/apis/device/event/",
+      "hosts": [
+        "api.fda.gov"
+      ],
+      "endpoints": {
+        "events": "/device/event.json"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "qiita",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_qiita",
+      "endpoint": "https://qiita.com",
+      "key_env": null,
+      "rate_limit": "60 requests an hour without an account",
+      "terms_note": "articles of users, who keep their rights, the interface is documented for programs and open without an account, the robots file asks crawlers to keep out of it, attribution: link the article and name its author",
+      "good_for": [
+        "articles of programmers in Japan, how they did something and what failed",
+        "two or three words that a title would hold, in Japanese with a space between them, names of technologies in Latin letters: Raspberry Pi 温度"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://qiita.com/api/v2/docs",
+      "hosts": [
+        "qiita.com"
+      ],
+      "endpoints": {
+        "items": "/api/v2/items"
+      },
+      "budget": {
+        "max_calls": 15,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "wikipedia",
+      "layer": "reference",
+      "route": "api",
+      "adapter": "source_wikipedia",
+      "endpoint": "https://api.wikimedia.org",
+      "key_env": null,
+      "rate_limit": "none read for a program without an account, a slow pace is kept",
+      "terms_note": "texts of users, CC BY-SA 4.0, attribution: link the article; what matters is cited from the sources of the article",
+      "good_for": [
+        "names, words in other languages and the sources that an article cites, never the source of a fact",
+        "2 to 4 words in the language given with --lang (English without it)"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://www.mediawiki.org/wiki/Wikimedia_APIs",
+      "hosts": [
+        "api.wikimedia.org"
+      ],
+      "endpoints": {
+        "ar": "/core/v1/wikipedia/ar/search/page",
+        "bg": "/core/v1/wikipedia/bg/search/page",
+        "bn": "/core/v1/wikipedia/bn/search/page",
+        "ca": "/core/v1/wikipedia/ca/search/page",
+        "cs": "/core/v1/wikipedia/cs/search/page",
+        "da": "/core/v1/wikipedia/da/search/page",
+        "de": "/core/v1/wikipedia/de/search/page",
+        "el": "/core/v1/wikipedia/el/search/page",
+        "en": "/core/v1/wikipedia/en/search/page",
+        "es": "/core/v1/wikipedia/es/search/page",
+        "et": "/core/v1/wikipedia/et/search/page",
+        "eu": "/core/v1/wikipedia/eu/search/page",
+        "fa": "/core/v1/wikipedia/fa/search/page",
+        "fi": "/core/v1/wikipedia/fi/search/page",
+        "fr": "/core/v1/wikipedia/fr/search/page",
+        "gl": "/core/v1/wikipedia/gl/search/page",
+        "he": "/core/v1/wikipedia/he/search/page",
+        "hi": "/core/v1/wikipedia/hi/search/page",
+        "hr": "/core/v1/wikipedia/hr/search/page",
+        "hu": "/core/v1/wikipedia/hu/search/page",
+        "hy": "/core/v1/wikipedia/hy/search/page",
+        "id": "/core/v1/wikipedia/id/search/page",
+        "it": "/core/v1/wikipedia/it/search/page",
+        "ja": "/core/v1/wikipedia/ja/search/page",
+        "ka": "/core/v1/wikipedia/ka/search/page",
+        "kk": "/core/v1/wikipedia/kk/search/page",
+        "ko": "/core/v1/wikipedia/ko/search/page",
+        "lt": "/core/v1/wikipedia/lt/search/page",
+        "lv": "/core/v1/wikipedia/lv/search/page",
+        "ms": "/core/v1/wikipedia/ms/search/page",
+        "nl": "/core/v1/wikipedia/nl/search/page",
+        "no": "/core/v1/wikipedia/no/search/page",
+        "pl": "/core/v1/wikipedia/pl/search/page",
+        "pt": "/core/v1/wikipedia/pt/search/page",
+        "ro": "/core/v1/wikipedia/ro/search/page",
+        "ru": "/core/v1/wikipedia/ru/search/page",
+        "sk": "/core/v1/wikipedia/sk/search/page",
+        "sl": "/core/v1/wikipedia/sl/search/page",
+        "sr": "/core/v1/wikipedia/sr/search/page",
+        "sv": "/core/v1/wikipedia/sv/search/page",
+        "sw": "/core/v1/wikipedia/sw/search/page",
+        "ta": "/core/v1/wikipedia/ta/search/page",
+        "te": "/core/v1/wikipedia/te/search/page",
+        "th": "/core/v1/wikipedia/th/search/page",
+        "tl": "/core/v1/wikipedia/tl/search/page",
+        "tr": "/core/v1/wikipedia/tr/search/page",
+        "uk": "/core/v1/wikipedia/uk/search/page",
+        "ur": "/core/v1/wikipedia/ur/search/page",
+        "vi": "/core/v1/wikipedia/vi/search/page",
+        "zh": "/core/v1/wikipedia/zh/search/page"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "laws-japan",
+      "layer": "legal-and-public-records",
+      "route": "api",
+      "adapter": "source_laws_japan",
+      "endpoint": "https://laws.e-gov.go.jp",
+      "key_env": null,
+      "rate_limit": "none read, a slow pace is kept",
+      "terms_note": "texts of laws, published by the government of Japan for programs too, attribution: e-Gov, name and number of the law; the authentic text is that of the official gazette",
+      "good_for": [
+        "laws, orders and ministerial ordinances of Japan in force, whole text in Japanese",
+        "1 to 3 legal terms in Japanese, parted by spaces, the name of the law or its matter first"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://laws.e-gov.go.jp/api/2/swagger-ui",
+      "hosts": [
+        "laws.e-gov.go.jp"
+      ],
+      "endpoints": {
+        "keyword": "/api/2/keyword",
+        "laws": "/api/2/laws"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "clinical-trials",
+      "layer": "scholarly",
+      "route": "api",
+      "adapter": "source_clinical_trials",
+      "endpoint": "https://clinicaltrials.gov",
+      "key_env": null,
+      "rate_limit": "none read, its robots file asks for 1 second between requests",
+      "terms_note": "register of the government of the United States, open interface for programs, though its robots file asks crawlers to leave /api/ out, attribution: ClinicalTrials.gov, number and date of the record; who runs the trial writes it",
+      "good_for": [
+        "trials on people of the whole world, done, under way or stopped, with their state, dates and whether results were posted",
+        "2 to 4 words in English: what is tried and for what"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://clinicaltrials.gov/data-api/api",
+      "hosts": [
+        "clinicaltrials.gov"
+      ],
+      "endpoints": {
+        "studies": "/api/v2/studies"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "our-world-in-data",
+      "layer": "statistics",
+      "route": "api",
+      "adapter": "source_owid",
+      "endpoint": "https://ourworldindata.org",
+      "key_env": null,
+      "rate_limit": "none read, a slow pace is kept",
+      "terms_note": "the interface may change, charts and texts are CC BY 4.0, the data of others keep the licence of who measured them, attribution: that body, through Our World in Data",
+      "good_for": [
+        "long series by country on health, food, energy, population, economy and environment, as charts with their table",
+        "2 or 3 words in English: what is measured"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://docs.owid.io/projects/etl/api/",
+      "hosts": [
+        "ourworldindata.org"
+      ],
+      "endpoints": {
+        "search": "/api/search"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "eurostat",
+      "layer": "statistics",
+      "route": "api",
+      "adapter": "source_eurostat",
+      "endpoint": "https://data.europa.eu",
+      "key_env": null,
+      "rate_limit": "none published",
+      "terms_note": "Eurostat allows reuse with attribution, some tables have limits of others, attribution: Eurostat and the code of the table",
+      "good_for": [
+        "official statistics of the European Union and its countries, each result a table of figures",
+        "2 to 4 words in English: what is measured; a country that is named becomes a filter of the table"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://dataeuropa.gitlab.io/data-provider-manual/api-documentation/",
+      "hosts": [
+        "data.europa.eu",
+        "ec.europa.eu"
+      ],
+      "endpoints": {
+        "search": "/api/hub/search/search"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "ons-uk",
+      "layer": "statistics",
+      "route": "api",
+      "adapter": "source_ons",
+      "endpoint": "https://api.beta.ons.gov.uk",
+      "key_env": null,
+      "rate_limit": "120 requests in 10 seconds and 200 in a minute, a 429 says how long to wait",
+      "terms_note": "Open Government Licence 3.0, attribution: Office for National Statistics; the interface is a beta",
+      "good_for": [
+        "official statistics of the United Kingdom: datasets, bulletins and series, with the date of the last release",
+        "2 to 4 words in English: what is measured"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://developer.ons.gov.uk/bots/",
+      "hosts": [
+        "api.beta.ons.gov.uk",
+        "www.ons.gov.uk"
+      ],
+      "endpoints": {
+        "search": "/v1/search"
+      },
+      "budget": {
+        "max_calls": 60,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "gleif",
+      "layer": "legal-and-public-records",
+      "route": "api",
+      "adapter": "source_gleif",
+      "endpoint": "https://api.gleif.org",
+      "key_env": null,
+      "rate_limit": "none read, a slow pace is kept",
+      "terms_note": "open data that GLEIF gives free of charge, attribution: GLEIF, the LEI and the date of the record",
+      "good_for": [
+        "companies of the world with an LEI: legal name, country, national number, state and parent",
+        "only the name of the company, nothing else"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://www.gleif.org/en/lei-data/gleif-api",
+      "hosts": [
+        "api.gleif.org"
+      ],
+      "endpoints": {
+        "records": "/api/v1/lei-records"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "tavily",
+      "layer": "web-search",
+      "route": "api",
+      "adapter": "source_tavily",
+      "endpoint": "https://api.tavily.com",
+      "key_env": "TAVILY_API_KEY",
+      "rate_limit": "1,000 credits a month with a free account, one for each basic search, and 100 requests a minute",
+      "terms_note": "its terms are for internal business purposes, ask that what it gives be verified, and let it keep the searches and use them to improve its services: no data of a person, nor of anyone's health, in the words",
+      "good_for": [
+        "the whole web in any language, with a long text of each page: shops, guides, reviews, official pages and PDF",
+        "with site: one site, or a kind such as site:.gov; it gave nothing of reddit.com",
+        "few searches in a run: whole phrases, for what the other engines did not give"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://docs.tavily.com/documentation/api-reference/endpoint/search",
+      "hosts": [
+        "api.tavily.com"
+      ],
+      "endpoints": {
+        "search": "/search"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 2.0
+      },
+      "needs_key": true
+    },
+    {
+      "id": "mediacloud",
+      "layer": "news",
+      "route": "api",
+      "adapter": "source_mediacloud",
+      "endpoint": "https://search.mediacloud.org",
+      "key_env": "MEDIACLOUD_API_KEY",
+      "rate_limit": "2 searches a minute and 4,000 requests a week for an account",
+      "terms_note": "made for academic, nonprofit and journalistic research, not for commercial use as market or brand research; the stories belong to their newspapers, attribution is recommended: name Media Cloud and link the story",
+      "good_for": [
+        "news of the last two years, or of a year put in the words, in the press of some 60 countries: addresses and titles, no text; for research that is not commercial",
+        "2 or 3 words that a title would hold, the subject first, in the language of that press, with the name of the country to search its press"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://www.mediacloud.org/documentation/query-guide",
+      "hosts": [
+        "search.mediacloud.org"
+      ],
+      "endpoints": {
+        "stories": "/api/search/story-list"
+      },
+      "budget": {
+        "max_calls": 16,
+        "min_interval_s": 31.0
+      },
+      "needs_key": true
+    },
+    {
+      "id": "youtube",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "source_youtube",
+      "endpoint": "https://www.googleapis.com",
+      "key_env": "YOUTUBE_API_KEY",
+      "rate_limit": "a day and for the whole key: 100 searches, and 10,000 units for the rest, of which the facts of the videos found take 1",
+      "terms_note": "the terms of the YouTube API: who uses its key does not read the pages of YouTube by program, what it gives is not kept for more than 30 days without asking again, attribution: say that YouTube is the source, link the video and name its channel",
+      "good_for": [
+        "videos in any language: tests, repairs, lessons, tours and what people tell of a product or a place, with their numbers",
+        "a phrase as people would type it there, 3 to 6 words, a run has some 8 searches",
+        "to open a video gives its description and its comments, never what is said in it"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://developers.google.com/youtube/v3/docs/search/list",
+      "hosts": [
+        "www.googleapis.com"
+      ],
+      "endpoints": {
+        "search": "/youtube/v3/search",
+        "videos": "/youtube/v3/videos"
+      },
+      "budget": {
+        "max_calls": 16,
+        "min_interval_s": 2.0
+      },
+      "needs_key": true
+    },
+    {
+      "id": "youtube-videos",
+      "layer": "forums",
+      "route": "api",
+      "adapter": "ways",
+      "endpoint": "https://www.googleapis.com",
+      "key_env": "YOUTUBE_API_KEY",
+      "rate_limit": "10,000 units a day for the whole key, 1 for a video and 1 for its comments",
+      "terms_note": "the terms of the YouTube API: with its key the page of a video is never opened, whatever the interface answers, what it gives is not kept for more than 30 days without asking again, attribution: say that YouTube is the source, link the video and name its channel",
+      "good_for": [
+        "one public video of YouTube: its facts, its description and its first 100 comments, without what is said in it"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://developers.google.com/youtube/v3/docs/commentThreads/list",
+      "hosts": [
+        "www.googleapis.com"
+      ],
+      "endpoints": {
+        "video": "/youtube/v3/videos",
+        "comments": "/youtube/v3/commentThreads"
+      },
+      "budget": {
+        "max_calls": 120,
+        "min_interval_s": 2.0
+      }
+    },
+    {
+      "id": "regulations",
+      "layer": "legal-and-public-records",
+      "route": "api",
+      "adapter": "source_regulations",
+      "endpoint": "https://api.regulations.gov",
+      "key_env": "DATA_GOV_API_KEY",
+      "rate_limit": "1,000 requests an hour for each key; a search takes one and one more for each comment, nine at most",
+      "terms_note": "public comments that an agency posted, the words are of who wrote them; its pages and files refuse programs, the interface with a key is what it opens for them, and it is used only to read; the names of private persons are taken out where a rule can tell them, and what remains is not repeated, attribution: the organization, the docket and the link of the comment",
+      "good_for": [
+        "what companies, associations and people answered to a federal agency of the United States about a rule: their reasons, costs and objections",
+        "words in English, 2 to 4, those that name the subject first: wood stove emission limits"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://open.gsa.gov/api/regulationsgov/",
+      "hosts": [
+        "api.regulations.gov"
+      ],
+      "endpoints": {
+        "comments": "/v4/comments",
+        "comment": "/v4/comments/"
+      },
+      "budget": {
+        "max_calls": 90,
+        "min_interval_s": 2.0
+      },
+      "needs_key": true
+    },
+    {
+      "id": "govinfo",
+      "layer": "legal-and-public-records",
+      "route": "api",
+      "adapter": "source_govinfo",
+      "endpoint": "https://api.govinfo.gov",
+      "key_env": "DATA_GOV_API_KEY",
+      "rate_limit": "a limit for each key that its documentation does not number, 429 when it is passed",
+      "terms_note": "works of the government of the United States, without copyright except parts of others, attribution: the document and GovInfo; its search is given as a preview that may change",
+      "good_for": [
+        "laws, codes, bills, reports and hearings of the Congress of the United States, reports of the GAO, and decisions of its federal courts, by the words of their whole text",
+        "words in English, 2 to 4, first the two that stand together in the text: hearing aids counter; a number of a section counts: section 230 immunity"
+      ],
+      "status": "active",
+      "last_verified": "2026-12-28",
+      "sources_note": "https://github.com/usgpo/api",
+      "hosts": [
+        "api.govinfo.gov",
+        "www.govinfo.gov"
+      ],
+      "endpoints": {
+        "search": "/search"
+      },
+      "budget": {
+        "max_calls": 40,
+        "min_interval_s": 2.0
+      },
+      "needs_key": true
     }
   ]
 }

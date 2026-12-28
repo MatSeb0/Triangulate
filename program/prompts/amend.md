@@ -1,0 +1,33 @@
+# Your part now
+This is your answer as it stands now{without}:
+{draft}
+
+Three readers who had no pages looked at it. One compared your correction with your draft, if there was a correction, because who writes a text again forgets things that were good; one compared its parts with one another; one read it in the place of the person who asked. The program compared its figures with the pages and with your sums. This is what they say, each with its name:
+{objections}
+
+What follows asks for no reply. It may hold something that the answer lacks: check it as you check an objection.
+{information}
+
+They can be wrong, or ask for what this person would not miss. Decide each one: change the answer, or leave it as it is and give the reason.
+What the draft told and the answer lost:
+- Put it back when it still holds and this person would decide or act worse without it: where it belongs, in one or two sentences with its source. Leave it out when it is true and changes nothing that this person does, such as a detail of an option that the answer rejects.
+- It comes back as the draft and its source said it. Do not join it to a limit, a sum or a condition of the answer that speaks of another thing: what somebody promises is not what was measured.
+- When you choose among the figures of a source, tell also the one that says otherwise.
+- What an objection asked and was done only in part (half mended): finish it, or say why not.
+What does not agree, or does not serve:
+- When two parts say different things, what you read decides: open the page again if you need it, do the sum again, and make every part say the same. When that does not settle it, keep both, each one with its case, or say that it is open. Do not write a third rule to join them. Limits that each count one thing alone are no such rules: work out with `calc` all the combinations that can hold together (`insurance = 0 | 218`), with the yardstick of the verdict, and give one limit for each case that this person can recognise as theirs, in place of the separate ones. When none of the prices found passes a limit, say there that it means no for now.
+- A condition, a limit or an advice changes only because of a page or of a sum done again, never to make the text neater. See for whom it was said: nobody whose case the answer had told may be left with another advice and no reason.
+- What a reader misses and you read, tell it with its source. What you did not read and decides, look for it now and tell it with its source; if you do not find it, say that you did not find it. What does not decide, leave it.
+- Figures that the program found neither on the linked page nor in a sum: open the page if you doubt. Link the page that shows the figure, or say that the sum is yours and with which inputs, or correct it, or take it out. Leave as it is one that the page shows in words or in an image, the date on which you saw something, and an assumption or a limit that the sentence already tells as yours.
+- What is said twice, apart from what the short answer tells of the body, or tells more than the reason of an option that the answer rejects, may go out.
+- When you move conditions or join them, each one keeps the force that it had: a preference, a doubt or a sign to look at does not become a reason to stop. A threshold that no page gives and no sum shows is told as yours, there where it stands. None may ask for what is known only after a later step, and an exception stands in the condition itself: no part may leave open a way that another closes.
+- What you put side by side is compared: a range beside a range, and not the best case of one beside all the cases of another.
+How to change it:
+- Leave it easier to read than it is: the same information in fewer words, and not less information. Length is no fault when each thing is new and serves this person to decide or to act: the answer may grow by that. What is told twice is a fault, apart from what the short answer tells of the body: leave it where it serves best, and take it out of the other place. The detail of what the answer rejects beyond the reason, and suppositions that move no result, go out too. Never cut a condition, a warning, a doubt or a source of what this person will do.
+- A paragraph that decides and that a reader finds hard: write it again inside its own line, with one short sentence for each thing. A word of the trade that this person needs is explained in a few words where it first stands; one that they do not need gives way to a plain one.
+- Do not write the answer again: give small edits, because nobody reads your changes after this. Change only what an objection, or a note that you checked, needs.
+- When a change alters the advice, or a sentence of the short answer, give an edit in the short answer too, and one in each other place that tells the same thing. Do each sum that it touches again with `calc`, step by step.
+- A maximum that the request gives still holds: what comes in takes the place of something that decides less.
+- A source that you add goes into the list of sources too, with a quote copied exactly from its page.
+An edit stays inside one line of the answer and never leaves its place empty; only in the list of sources, and with whole items, rows or paragraphs, may it take out lines. To add a sentence, copy in "old" the words after which it goes, and repeat them in "new". To take one out, copy it in "old" with the words beside it, and leave those in "new". To take out an item of a list, copy its whole line in "old", with its mark, and leave "new" empty; to add one, copy the whole line of its neighbour in "old", and give both lines in "new". To take out a whole paragraph or row of a table, copy it whole in "old" and leave "new" empty; a heading, the first two lines of a table and a line that ends with a colon stay. A paragraph or a row cannot be split, and none can be added: only items of a list and lines of the list of sources can. Two edits cannot touch the same words: what several objections ask of one sentence goes in one edit, with all their numbers in "id". For a note, leave "id" empty. Before you reply, see that with all your edits made the short answer agrees with the body, and that each figure is the same everywhere. Do not mention this review in the answer. All the earlier rules on form and sources still hold.
+Reply with JSON only, with at least one edit or one reason for each objection: {"edits":[{"id":"R-01","old":"words copied exactly from the answer, which stand in it only once","new":"what takes their place"}],"kept":[{"id":"R-02","reason":"why it stays as it is, in one sentence"}]}

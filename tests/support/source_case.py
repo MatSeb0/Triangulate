@@ -22,7 +22,7 @@ from support.fake_transport import FakeTransport
 
 
 def policy(**changes) -> net.Policy:
-    values = dict(user_agent="Research-Tool/1.0.1 (automated reader)", timeout_s=30.0, max_bytes=5_000_000,
+    values = dict(user_agent="Research-Tool/2.0.0 (automated reader)", timeout_s=30.0, max_bytes=5_000_000,
                   max_redirects=5, throttle_s=0.0, excluded=frozenset(("archive.today",)),
                   blocklisted=frozenset(("blocked.example.org",)), screen=None)
     return net.Policy(**dict(values, **changes))
@@ -44,8 +44,8 @@ class Service(FakeTransport):
         super().__init__(env)
         self.paths: dict = {}
 
-    def send(self, *, scheme, host, ip, port, target, headers, timeout, max_bytes):
-        self.requests.append({"host": host, "target": target, "headers": list(headers), "max_bytes": max_bytes})
+    def send(self, *, scheme, host, ip, port, target, headers, timeout, max_bytes, body=None):
+        self.requests.append({"host": host, "target": target, "headers": list(headers), "max_bytes": max_bytes, "body": body})
         path = target.split("?", 1)[0]
         queue = self.paths.get(path) or next((q for p, q in self.paths.items() if p.endswith("/") and path.startswith(p)), None)
         if not queue:

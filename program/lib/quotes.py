@@ -78,6 +78,8 @@ _TOKEN = re.compile(
 _NOSPACE = re.compile(
     "[฀-໿က-႟ក-៿぀-ヿ㐀-䶿一-鿿豈-﫿\U00020000-\U0003134f]"
 )
+# Korean writes its particles joined to the word before them, and most of its nouns have two syllables.
+_HANGUL = re.compile("[\uac00-\ud7a3]")
 _LINE = re.compile("[^\\n]+")
 
 _HASH_PRIME = 0x100000001B3
@@ -338,8 +340,9 @@ def _threshold(value: object) -> float:
 
 
 def _occurrences(hay: str, term: str, bound: bool, cap: int, first: bool = False) -> list[int] | None:
-    """Start offsets of term in hay, on word boundaries when bound. A term is too common with more than
-    cap hits, or more than 2 * cap + 1000 substring hits examined: then None, or with first its first hits."""
+    """Start offsets of term in hay, on word boundaries when bound; Hangul after it counts as one, since it may be a particle.
+    A term is too common with more than cap hits, or more than 2 * cap + 1000 substring hits examined: then None, or with
+    first its first hits."""
     hits: list[int] = []
     n = len(term)
     size = len(hay)
@@ -350,7 +353,8 @@ def _occurrences(hay: str, term: str, bound: bool, cap: int, first: bool = False
         scanned += 1
         if scanned > scan_cap:
             return hits if first else None
-        if not bound or ((p == 0 or not _wordchar(hay[p - 1])) and (p + n >= size or not _wordchar(hay[p + n]))):
+        if not bound or ((p == 0 or not _wordchar(hay[p - 1])) and (
+                p + n >= size or not _wordchar(hay[p + n]) or _HANGUL.match(hay[p + n]))):
             if len(hits) >= cap:
                 return hits if first else None
             hits.append(p)
@@ -732,7 +736,7 @@ def _needle_terms(needle: str) -> list[tuple[str, float, bool]]:
             term, entry = word, (0, a, 2.0, True)
         elif len(word) >= 2 and plain[a].isupper():
             term, entry = word, (1, a, 1.5, True)
-        elif len(word) >= 4:
+        elif len(word) >= 4 or len(word) >= 2 and _HANGUL.match(word):
             term, entry = word, (2, a, 1.0, True)
         else:
             continue

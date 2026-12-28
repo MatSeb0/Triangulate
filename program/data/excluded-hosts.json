@@ -1,5 +1,14 @@
 {
   "version": "1",
-  "excluded": ["archive.today", "i2p", "loki", "onion"],
+  "excluded": [
+    "archive.today", "i2p", "loki", "onion",
+    "sci-hub", "libgen", "annas-archive", "z-lib", "z-library", "1lib", "b-ok.cc", "library.lol", "booksc.org", "gen.lib.rus.ec", "sci-net.xyz",
+    "r.jina.ai", "12ft.io", "1ft.io", "removepaywall.com", "removepaywalls.com", "freedium.cfd", "freedium-mirror.cfd", "scribe.rip",
+    "smry.ai", "defuddle.md", "urltomarkdown.herokuapp.com", "txtify.it",
+    "translate.goog", "webcache.googleusercontent.com", "googleweblight.com", "cc.bingj.com",
+    "allorigins.win", "corsproxy.io", "cors-anywhere.herokuapp.com", "api.codetabs.com", "croxyproxy.com", "proxysite.com",
+    "nitter", "xcancel.com", "redlib", "libreddit", "teddit", "safereddit.com", "proxitok", "imginn.com", "picuki.com", "picnob.com",
+    "invidious", "yewtu.be"
+  ],
   "blocklist": []
 }

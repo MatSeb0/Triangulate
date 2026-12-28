@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import re
 
+import apis
 import connect
 import connect_titles
 
 _NUMBER = re.compile(r"[0-9]{1,12}\Z")
+_CENTRAL = re.compile(r"PMC([0-9]{1,9})(?:\.[0-9]+)?\Z")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # "2025 Jun 18", "2020 Oct", "2020 Oct-Dec", "2020 Winter": only what is stated of one day or month.
 _DATE = re.compile(r"([0-9]{4})(?: (%s)(?: ([0-9]{1,2}))?)?(?![\w-])" % "|".join(_MONTHS))
@@ -30,6 +32,9 @@ def _read(number: str, row: dict) -> dict:
     ids = [one for one in row.get("articleids") or [] if isinstance(one, dict)]
     kinds = row.get("pubtype") if isinstance(row.get("pubtype"), list) else []
     facts = [fact for fact in kinds + [row.get("source")] if isinstance(fact, str) and fact]
+    free = next((found.group(1) for one in ids if one.get("idtype") == "pmc" and (found := _CENTRAL.match(str(one.get("value"))))), None)
+    if free is not None:
+        facts.insert(0, "the whole study is free: " + apis.CENTRAL % free)
     return connect.item(url="https://pubmed.ncbi.nlm.nih.gov/%s/" % number,
                         doi=next((one.get("value") for one in ids if one.get("idtype") == "doi"), None),
                         title=row["title"], day=_day(row.get("pubdate")), description=", ".join(facts))

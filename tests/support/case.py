@@ -44,6 +44,7 @@ class OfflineCase(unittest.TestCase):
         for owner, name in ((socket.socket, "connect"), (socket.socket, "connect_ex"), (socket.socket, "sendto"), (socket, "create_connection"),
                             (socket, "getaddrinfo"), (socket, "gethostbyname"), (socket, "gethostbyname_ex")):
             self.enterContext(mock.patch.object(owner, name, self.refuse(name)))
+        self.enterContext(mock.patch("codes.KEYS_FILE", os.path.join(self.folder, "keys.env")))     # never those of who runs the tests
         if not self.CONNECTED:
             self.enterContext(mock.patch("connect.sources", lambda registry: []))
         self.addCleanup(self.after_test)

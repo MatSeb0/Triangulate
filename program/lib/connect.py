@@ -41,17 +41,24 @@ MAX_BYTES = 2_000_000
 MAX_ROWS = 200
 MAX_TITLE_CHARS = 300
 MAX_DESCRIPTION_CHARS = 300
+MAX_ABSTRACT_CHARS = 20_000
+MAX_EXTRACT_CHARS = 12_000
+PASSAGE_CHARS = 240
+NAME = "Research-Tool"                     # what the program calls itself, as in its user agent
 MAX_XML_DEPTH = 64
 
 _ADAPTER = re.compile(r"^source_[a-z][a-z0-9_]{0,39}\Z")
 _WORD = re.compile(r"[^\W_](?:[\w.+#-]*[\w+#])?")
 # Scripts written without spaces between words: Thai, Lao, Burmese, Khmer, kana and Chinese characters.
 _UNSPACED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+# What Korean writes joined to a name in Latin letters or to a figure.
+_PARTICLE = re.compile("(?<=[a-z0-9+#])[\uac00-\ud7a3]+")
 # How a page for people starts, where an interface answers data.
 _PAGE = re.compile(rb"(?:\xef\xbb\xbf)?\s*<(?:!doctype\s+html|html)\b", re.IGNORECASE)
 _SPACE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 _DAY = re.compile(r"^([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?(?![0-9])")
-_FORMS = {"json": "application/json", "xml": "application/xml, text/xml, application/atom+xml"}
+_FORMS = {"json": "application/json", "xml": "application/xml, text/xml, application/atom+xml", "text": "text/plain",
+          "html": "text/html"}
 # Last labels of names that mean something only inside a network.
 _LOCAL_NAMES = frozenset(("local", "localhost", "localdomain", "lan", "internal", "intranet", "home", "corp", "arpa"))
 _SMALL_WORDS = frozenset((
@@ -59,6 +66,15 @@ _SMALL_WORDS = frozenset((
     "when where which who why with without "
     "al como con cual cuando de del desde donde el en entre es esta este la las lo los más no o para por qué que se "
     "sin sobre su sus un una y").split())
+# Words that say what is wanted of a subject and do not name it. Beside a service that asks for every word they take the place of those
+# that do, and what holds only them is about anything.
+_GENERAL_WORDS = frozenset((
+    "advice any anyone best better can cheap cheapest easy experience experiences good great help how i my new opinion opinions people "
+    "quick quickly really recommend recommendation recommendations recommended review reviews tip tips top trick tricks user users way ways "
+    "worth you your "
+    "alguien barata baratas barato baratos buen buena buenas bueno buenos consejo consejos cuál cuáles cuánto cómo experiencia experiencias "
+    "fácil forma formas gente hay manera maneras mejor mejores mi opinion opiniones opinión recomendación recomendaciones recomendar reseña "
+    "reseñas rápido truco trucos usuario usuarios vale").split())
 
 
 class Query(str):
@@ -153,21 +169,41 @@ def words(query: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def subject(query: str) -> list[str]:
+    """The words of a query that name its subject, or all of them when none does."""
+    found = words(query)
+    return [word for word in found if word.casefold() not in _GENERAL_WORDS] or found
+
+
 def shorter(query: str, counts: tuple) -> list[str]:
     """The query cut to its first words, once per count, without repeats: for a service that asks for every word."""
     found = words(query)
     return [text for text in dict.fromkeys(" ".join(found[:count]) for count in counts) if text]
 
 
+def plain(text: str) -> str:
+    """A text without the accents of its Latin letters; other scripts stay, where such a sign makes another letter."""
+    return "".join(unicodedata.normalize("NFD", sign)[0] if "\u00c0" <= sign < "\u0250" or "\u1e00" <= sign < "\u1f00" else sign for sign in text)
+
+
 def shared(asked: list, text: object) -> int:
     """How many of the words asked, in small letters, a text holds: a long word counts by its first letters, for its other
     forms, at the start of a word; one of three letters or fewer only as a whole word. In a script without spaces a word
-    may stand anywhere."""
-    text = text.casefold() if isinstance(text, str) else ""
-    whole = set(words(text))
+    may stand anywhere. The accents of Latin letters do not count: people leave them out."""
+    asked, text = list(map(plain, asked)), plain(text.casefold()) if isinstance(text, str) else ""
+    whole = set(words(_PARTICLE.sub(" ", text)))
     return sum(word in whole if len(word) < 4 and word.isascii()
                else word[:6] in text if _UNSPACED.search(word)
                else re.search(r"(?<![^\W_])" + re.escape(word[:6]), text) is not None for word in asked)
+
+
+def passage(text: object, asked: list) -> str:
+    """The part of a long text that holds most of the first three words asked, which name the subject, and, among equals, of all: what is
+    shown of it."""
+    text = " ".join(text[:MAX_ABSTRACT_CHARS].split()) if isinstance(text, str) else ""
+    step = PASSAGE_CHARS // 4
+    parts = [text[:PASSAGE_CHARS]] + [text[at:at + PASSAGE_CHARS].partition(" ")[2] for at in range(step, len(text) - 2 * step, step)]
+    return max(parts, key=lambda part: (shared(asked[:3], part), shared(asked, part)))
 
 
 def rows(answer: object, *path: str) -> list[dict]:
@@ -180,24 +216,30 @@ def rows(answer: object, *path: str) -> list[dict]:
 
 
 def item(*, url: object = None, doi: object = None, title: object = None, day: object = None,
-         description: object = None) -> dict:
-    """One result as the service gives it; what is not text of the right form is dropped later."""
-    return {"url": url, "doi": doi, "title": title, "date": day, "description": description}
+         description: object = None, abstract: object = None, extract: object = None, seen: object = None) -> dict:
+    """One result as the service gives it; what is not text of the right form is dropped later. Of an abstract only the end is kept.
+    extract is for a search engine: the text of the page that it gives, which web.py keeps for a page that refuses programs; seen, the day when it read
+    that page."""
+    return {"url": url, "doi": doi, "title": title, "date": day, "description": description, "abstract": abstract, "extract": extract,
+            "seen": seen}
 
 
 class _Ask:
-    """Sends the requests of one search: ask(endpoint, params, form=, tail=) gives the parsed answer or raises Stop."""
+    """Sends the requests of one search: ask(endpoint, params, form=, tail=, post=) gives the parsed answer or raises Stop."""
 
     def __init__(self, client: net.Client, calls: apis.Budget, source: Source, gate) -> None:
         self.client = client
         self.calls = calls
         self.source = source
         self.gate = gate
+        self.answered: net.Result | None = None              # the last answer, as it came
         # The language of the query, None when it was not said.
         self.language: str | None = None
 
-    def __call__(self, endpoint: str, params: dict | None = None, *, form: str = "json", tail: str = "") -> object:
-        """params go in the query, escaped (a list repeats its name); tail is one more part of the path, escaped too."""
+    def __call__(self, endpoint: str, params: dict | None = None, *, form: str = "json", tail: str = "", post: dict | None = None,
+                 named: str | None = None, most: int = MAX_BYTES) -> object:
+        """params go in the query, escaped (a list repeats its name); tail is one more part of the path, escaped too; post is sent as JSON;
+        named is the header in which the service wants the name of the program; most, the bytes of the answer, for a service that gives no less."""
         host, path, entry = apis._entry(self.client, self.source.id, endpoint)
         pairs = []
         for name, value in (params or {}).items():
@@ -208,8 +250,13 @@ class _Ask:
             self.gate(self.calls.min_interval_s)
         if not self.calls.take(self.client.env):
             raise Stop(apis._result("over-budget"))
-        result = self.client.get(url, purpose=endpoint.replace("_", "-"), api=self.source.id, accept=_FORMS[form],
-                                 max_bytes=MAX_BYTES, key=self._key(host))
+        given = dict(purpose=endpoint.replace("_", "-"), api=self.source.id, accept=_FORMS[form], max_bytes=most, key=self._key(host))
+        if post is None:
+            result = self.client.get(url, **given)
+        else:
+            result = self.client.post(url, post, **dict(given, accept="application/json, text/event-stream"),
+                                      named=(named, NAME) if named else None)
+        self.answered = result
         if urls.host(result.final_url) not in self.source.entry["hosts"]:
             # It led to a host that the entry does not name, as a page that blocks programs is: a refusal, whatever that
             # page answered.
@@ -227,9 +274,13 @@ class _Ask:
                 # http: it is not asked again in the run.
                 self.calls.close()
             raise Stop(failure)
+        if form == "html" and not fetch_page.challenge(result.status, result.headers, result.body):
+            # The page of results that a forum shows to anyone. Its module raises when it finds no list that it knows: that is not "no results".
+            return net.decode(result)
+        body = _event(result.body) if "text/event-stream" in result.headers.get("content-type", "").lower() else result.body
         try:
-            if _PAGE.match(result.body) is None:
-                return _parse(result.body, form)
+            if form != "html" and _PAGE.match(body) is None:
+                return _parse(body, form)
         except Stop:
             if "html" not in result.headers.get("content-type", "").lower():
                 raise
@@ -259,11 +310,17 @@ def _spent(result: net.Result, env) -> apis.ApiResult | None:
     return apis._result("rate-limited", retry_after_s=wait)
 
 
+def _event(body: bytes) -> bytes:
+    """The data of the last event of a stream, which is the answer: the ones before it only say that the work goes on."""
+    events = [b"\n".join(line[5:].strip() for line in event.splitlines() if line.startswith(b"data:")) for event in re.split(rb"\r?\n\r?\n", body)]
+    return next((event for event in reversed(events) if event), b"")
+
+
 def _parse(body: bytes, form: str) -> object:
     try:
         if form == "json":
             return apis._parse(body)
-        return _xml(body)
+        return _xml(body) if form == "xml" else body.decode("utf-8")
     except (apis._Invalid, ElementTree.ParseError, LookupError, ValueError):
         raise Stop(apis._result("invalid-body")) from None
 
@@ -304,6 +361,14 @@ def _line(value: object, cap: int) -> str | None:
     return text or None
 
 
+def _lines(value: object) -> str | None:
+    """An extract as clean lines, within a length."""
+    if not isinstance(value, str):
+        return None
+    kept = filter(None, (_line(line, MAX_EXTRACT_CHARS) for line in value[:MAX_EXTRACT_CHARS].splitlines()))
+    return "\n".join(kept) or None
+
+
 def _day(value: object) -> str | None:
     """The day, month or year that a date of an answer starts with."""
     match = _DAY.match(value) if isinstance(value, str) else None
@@ -341,13 +406,15 @@ def _clean(raw: dict, policy: net.Policy) -> dict | None:
     day = _day(raw.get("date"))
     return {"locator_kind": found[0], "locator": found[1], "doi": doi, "url": url,
             "title": _line(raw.get("title"), MAX_TITLE_CHARS), "year": int(day[:4]) if day else None, "date": day,
-            "description": _line(raw.get("description"), MAX_DESCRIPTION_CHARS)}
+            "description": _line(raw.get("description"), MAX_DESCRIPTION_CHARS),
+            "summary": apis.ending(_line(raw.get("abstract"), MAX_ABSTRACT_CHARS)), "extract": _lines(raw.get("extract")),
+            "seen": _day(raw.get("seen"))}
 
 
 def search(client: net.Client, calls: apis.Budget, source: Source, query: str, *, n: int, gate=None) -> apis.ApiResult:
     """At most n results of one source for one query, best first. What came before a refusal, a failure or an error of
     the module is kept, together with the outcome that ended the search. gate(interval) runs before each request and may
-    raise OutOfTime, which passes through, or Stop."""
+    raise Stop, or OutOfTime, which passes through when there is nothing to keep."""
     language = getattr(query, "language", None)
     query = apis._check_query(query)
     found: dict = {}
@@ -363,8 +430,12 @@ def search(client: net.Client, calls: apis.Budget, source: Source, query: str, *
                 break
     except Stop as stop:
         ended = stop.result
-    except (OutOfTime, datafiles.DataError):
+    except datafiles.DataError:
         raise
+    except OutOfTime:
+        if not found:
+            raise
+        ended = apis._result("busy")
     except Exception:
         # A module that met an answer of another shape, or that has a fault: the other sources go on.
         ended = apis._result("invalid-body")

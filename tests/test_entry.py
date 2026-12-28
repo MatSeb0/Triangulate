@@ -2,11 +2,15 @@
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from test_research import false_claude  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HOME = os.path.dirname(HERE)
@@ -29,9 +33,7 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
         os.makedirs(os.path.join(self.base, "bin"))
         self.claude = os.path.join(self.base, "bin", "claude")
-        with open(self.claude, "w", encoding="utf-8") as fh:
-            fh.write(f'#!/bin/sh\nexec "{sys.executable}" -I -S -B "{os.path.join(HERE, "false_claude.py")}" "$@"\n')
-        os.chmod(self.claude, os.stat(self.claude).st_mode | stat.S_IXUSR)
+        false_claude(self.claude)
         self.request = os.path.join(self.base, "My question.txt")
         with open(self.request, "w", encoding="utf-8") as fh:
             fh.write("How do tides work?\n")
@@ -56,7 +58,7 @@ class TestEntry(Case):
         self.assertTrue(report.startswith(folder + "/tmp/triangulate/"))
         for name in ("report.md", "checks.md", "run-report.json", "request.md"):
             self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(report), name)), name)
-        self.assertRegex(done.stdout, r"list prices: 1\.\d\d USD")
+        self.assertRegex(done.stdout, r"list prices: 6\.\d\d USD")
         self.assertNotIn('"type"', done.stdout)                      # the events go to their file
         calls = self.calls()
         self.assertIn("Finished before", self.run_it("go", "--folder", folder).stdout)
@@ -70,6 +72,63 @@ class TestEntry(Case):
         self.assertIn("the same command goes on", first.stdout)
         self.assertEqual(self.run_it("go", "--request", self.request, "--folder", "mine", plan=plan).returncode, 0)
         self.assertEqual(len([n for n in os.listdir(folder + "/tmp/triangulate") if n != "run.lock"]), 1)
+
+    def test_the_cost_is_told_before_the_research(self):
+        said = self.run_it("go", "--request", self.request).stdout
+        self.assertRegex(said.split("The answer is in")[0], r"A wide question may cost about \d+ USD at list prices")
+        self.assertNotIn("A wide question", self.run_it("probe").stdout)
+
+    def asked_youtube(self, name, day, outcome="ok"):
+        run = os.path.join(self.base, "triangulate-research", name, "tmp", "triangulate", "20200101-000000-abcd")
+        os.makedirs(run)
+        with open(os.path.join(run, "requests.jsonl"), "w", encoding="utf-8") as fh:
+            fh.write('not json\n{"ts": "%sT10:00:00Z", "api": "youtube", "outcome": "%s"}\n' % (day, outcome))
+        return os.path.dirname(os.path.dirname(os.path.dirname(run)))
+
+    def test_what_youtube_gave_is_told_when_its_thirty_days_are_over(self):
+        old, refused = self.asked_youtube("old one", "2020-01-01"), self.asked_youtube("refused", "2020-01-01", "refused")
+        new = self.asked_youtube("new", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+        said = self.run_it("go", "--request", self.request).stdout
+        self.assertIn("30 days", said)
+        self.assertIn(old, said)
+        self.assertNotIn(refused, said)
+        self.assertNotIn(new, said)
+        self.assertTrue(os.path.isdir(old))                          # it is told, and nothing is deleted
+        self.assertNotIn("30 days", self.run_it("probe").stdout)
+
+    def test_a_log_that_cannot_be_read_stops_nothing(self):
+        far, closed = self.asked_youtube("far", "9999-12-30"), self.asked_youtube("closed", "2020-01-01")
+        log = os.path.join(closed, "tmp", "triangulate", "20200101-000000-abcd", "requests.jsonl")
+        os.chmod(log, 0)
+        old = self.asked_youtube("old", "2020-01-01")
+        done = self.run_it("go", "--request", self.request)
+        os.chmod(log, 0o600)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(old, done.stdout)
+        self.assertNotIn(far, done.stdout)
+
+    def test_a_file_of_keys_that_others_can_read_is_told(self):
+        place = os.path.join(self.base, ".config", "triangulate", "keys.env")
+        os.makedirs(os.path.dirname(place))
+        with open(place, "w", encoding="utf-8") as fh:
+            fh.write("KEENABLE_API_KEY=an-invented-key\n")
+        for mode, told in ((0o600, False), (0o644, True)):
+            os.chmod(place, mode)
+            said = self.run_it("probe").stdout
+            self.assertEqual("chmod 600" in said, told, said)
+            self.assertNotIn("an-invented-key", said)
+
+    def test_the_language_asked_for_when_it_goes_on(self):
+        plan = [{"at": "lead", "do": "limit"}]
+        for first, second, wanted in ((None, "es", "(no pude abrir esta página)"), ("es", None, "(no pude abrir esta página)"),
+                                      ("es", "en", "(I could not open this page)")):
+            with self.subTest(first=first, second=second):
+                self.setUp()
+                command = ["go", "--request", self.request]
+                self.assertEqual(self.run_it(*command, *(["--language", first] if first else []), plan=plan).returncode, 3)
+                done = self.run_it(*command, *(["--language", second] if second else []), plan=plan)
+                with open(done.stdout.split("The answer is in ")[1].split("\n")[0], encoding="utf-8") as fh:
+                    self.assertIn(wanted, fh.read())
 
     def test_a_probe_or_a_refused_command_leaves_the_question_as_it_was(self):
         import fcntl

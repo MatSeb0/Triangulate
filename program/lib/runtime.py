@@ -63,15 +63,15 @@ class Env:
             time.sleep(seconds)
 
     def has_env(self, name: str) -> bool:
-        """Presence only: set and not empty. The value is never returned."""
+        """Presence only: set and not empty. The value is never returned. A key that the terminal gives empty is switched off."""
         _check_env_name(name)
-        return bool(os.environ.get(name))
+        return bool(os.environ[name] if name in os.environ else name in codes.SECRETS and _kept_key(name))
 
     def secret(self, name: str) -> str | None:
         """The value of a secret variable; only the network module may call this."""
         if name not in codes.SECRETS:
             raise ValueError("not a secret variable")
-        return os.environ.get(name) or None
+        return (os.environ[name] or None) if name in os.environ else _kept_key(name)
 
     def setting(self, name: str) -> str | None:
         """The value of a non-secret variable listed in codes.SETTINGS."""
@@ -179,6 +179,26 @@ class Env:
         # Collects its end if it comes while this command still runs.
         threading.Thread(target=proc.wait, daemon=True).start()
         return True
+
+
+_KEY = re.compile(r"[\x21-\x7e]{8,1024}\Z")            # what net.py sends
+
+
+def _kept_key(name: str) -> str | None:
+    """A key of the file of keys: lines NAME=value, as a terminal takes them. A file that other users can read counts as none, and so does a
+    value that cannot be a key."""
+    try:
+        with open(os.path.expanduser(codes.KEYS_FILE), encoding="utf-8") as handle:
+            if os.fstat(handle.fileno()).st_mode & 0o077:
+                return None
+            for line in handle:
+                left, _, value = line.partition("=")
+                if left.strip().removeprefix("export ").strip() == name:
+                    value = (value.split() or [""])[0].strip("\"'")
+                    return value if _KEY.match(value) else None
+            return None
+    except (OSError, ValueError):
+        return None
 
 
 def _child_env() -> dict[str, str]:

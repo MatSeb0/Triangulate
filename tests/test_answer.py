@@ -1,4 +1,4 @@
-"""answer.py: statements, packets, objections and the final check. No network and no model."""
+"""answer.py: statements, objections and the final check. No network and no model."""
 import json
 import os
 import random
@@ -110,34 +110,17 @@ class Reading(Case):
         body = "- Hubo reacciones ([a](https://a.org/1))\n- Otra cosa ([b](https://a.org/2))\n"
         self.assertEqual(A.source_lines(A.lines_of(body)), set())            # a list of facts is not the list of sources
 
-    def test_packets_take_160_the_short_answer_first(self):
-        body = "\n".join(f"- Dato {n} sin fuente alguna." for n in range(200)) + "\n\n" + "\n".join(
-            f"- Dato {n} citado ([a](https://a.org/x_(1)))." for n in range(100))
-        text = "## Detalle\n\n" + body + "\n\n## Respuesta corta\n\nLo principal es esto."
-        rows = A.statements(text, self.pages)
-        got = A.packets(rows, text, self.pages)
-        self.assertEqual((len(rows), len(got)), (301, 4))
-        chosen = A.judged(rows)
-        self.assertEqual(len(chosen), 160)
-        self.assertEqual(sum(bool(s["urls"]) for s in chosen), 100)
-        self.assertIn("short", {s["part"] for s in chosen})
-
-    def test_packet_holds_the_passage_and_the_quote(self):
-        got = A.packets(A.statements(DRAFT, self.pages), DRAFT, self.pages)
-        self.assertEqual(len(got), 1)
-        self.assertIn("### S-001 (short answer)", got[0])
-        self.assertIn("Quote given: ", got[0])
-        self.assertIn("1.21 with examplumab", got[0])
-        self.assertIn("Source: none", got[0])
-
 
 class Objections(Case):
     def test_program(self):
         text = DRAFT.replace("- Another fact without a source.", "- Another fact ([c](https://c.org/1)).")
         rows = A.statements(text, self.pages)
+        opened = A.program_objections(text, rows, self.pages, [], unread=[next(u for s in rows for u in s["urls"] if self.pages.state(u) == "ok")])
+        self.assertEqual(sum("the program gave no text of it to the author" in o["problem"] for o in opened), 1 + sum(
+            "the program gave no text of it to the author" in o["problem"] for o in A.program_objections(text, rows, self.pages, [])))
         got = A.program_objections(text, rows, self.pages, [])
         self.assertEqual(len(got), 3)
-        self.assertIn("not opened", got[0]["problem"])
+        self.assertIn("the program gave no text of it to the author", got[0]["problem"])
         self.assertIn("not on its page", got[1]["problem"])
         self.assertIn("nearest passage", got[1]["evidence"])
         self.assertIn("missing from the list", got[2]["problem"])
@@ -154,57 +137,133 @@ class Objections(Case):
     def test_checkers(self):
         rows = A.statements(DRAFT, self.pages)
         got = A.numbered(A.checker_objections(
-            rows, self.pages,
-            citations=[{"results": [{"id": "S-001", "verdict": "partly", "problem": "Solo 18 meses."},
-                                    {"id": "S-002", "verdict": "supported", "second_hand": True},
-                                    {"id": "S-003", "verdict": "no-source-needed"}, {"id": "S-999", "verdict": "partly"}]}],
-            refutation={"objections": [{"sentence": "There were reactions in 26,4 %", "problem": "p", "url": "https://a.org/x_(1)",
-                                        "quote": "words that no page has at all here", "serious": True}],
-                        "interests": [{"url": "https://b.eu/no", "who_gains": "x"}, {"url": "https://z.org", "who_gains": "y"}]},
+            rows, self.pages, facts={"facts": [{"sentence": "There were reactions in 26,4 %", "verdict": "wrong", "problem": "p", "url": "https://a.org/x_(1)",
+                                                "quote": "words that no page has at all here", "serious": True}]},
             gaps={"gaps": [{"missing": "m", "why_it_matters": "w"}, {"missing": "grave", "serious": True}]}))
-        self.assertEqual([o["from"] for o in got], ["citations"] * 2 + ["refuter"] * 2 + ["gaps"] * 2)
+        self.assertEqual([o["from"] for o in got], ["gaps"] * 2 + ["facts"])
+        self.assertIn("grave", got[0]["problem"])
         self.assertEqual(got[2]["statements"], ["S-005"])
         self.assertIn("did not find", got[2]["evidence"])
-        self.assertIn("grave", got[4]["problem"])
-        self.assertIn("Sentence: " + rows[0]["text"], A.objections_text(got, rows))
+        self.assertIn("## On this sentence\n" + rows[4]["text"] + "\n\nO-03 (facts) Serious. This is wrong. p", A.objections_text(got, rows))
 
-    def test_what_the_scouts_find(self):
-        copy = "\n".join(f"Sentence number {n} of the report tells that {n * 7} persons were counted in the province of that year." for n in range(12))
-        store(self.run_folder, [("https://a.org/x_(1)", "ok", copy), ("https://b.eu/no", "ok", OTHER), ("https://c.org/copy", "ok", copy + "\nMore."),
-                                ("https://d.org/own", "ok", "We saw the same in our own patients, 1.21 against 1.66, as the nurses wrote down.")])
+    def test_figures_that_no_page_shows(self):
+        def loose(text, sums=()):
+            got = A.loose_figures(A.statements(text, pages), pages, list(sums))
+            return got[0]["evidence"].split("\n") if got else []
+
         pages = A.Pages(self.run_folder)
-        rows = A.statements(DRAFT, pages)
-        quote = "We saw the same in our own patients"
+        page = {"state": "ok", "final_address": None, "table": False}
+        pages.add(dict(page, address="https://p.org/1", text="It costs $1.234,50 or 4300 in cash, 37,46 % less, in 2019."), "D-p1")
+        pages.add(dict(page, address="https://p.org/2", text="The basket was 1,697,128 pesos."), "D-p2")
+        link = " ([p](https://p.org/1))."
+        for said in ("It costs 1,234.50", "It costs 1234.5", "About 37 % less", "It is 37.5 % less", "It costs 4.300", "Of 12 people in 2026", "It is well made"):
+            self.assertEqual(loose(said + link), [], said)
+        self.assertEqual(loose("It costs 5.227" + link), ['- "It costs 5.227": 5.227'])
+        self.assertEqual(loose("It costs 5.227" + link, ["a = 4300 * 1.2156 = 5227.08"]), [])
+        for sums in ("cost = 5227", "error in '5,227 * 3': write 1234.5 or 5227", "5227 = 5227"):         # only given to it, or an example
+            self.assertEqual(len(loose("It costs 5.227" + link, [sums])), 1, sums)
+        self.assertIn("1.697.128 (it stands on https://p.org/2)", loose("The basket was 1.697.128" + link)[0])
+        found = "shop: ok, 2 results.\n1. A thing\n   https://p.org/1\n   ARS 45212.30 | 4.8 of 5\n2. Other\n   https://p.org/9\n   ARS 777.10"
+        self.assertEqual([len(A.loose_figures(A.statements(said + link, pages), pages, [], [found])) for said in ("At $45.212,30, 4,8 of 5", "At $777,10")], [0, 1])
+        self.assertEqual(loose("It costs 5.227."), [])                                             # without a link another check speaks
+        self.assertEqual(loose("It costs 5.227 ([no](https://not-opened.org/1))."), [])
+        pages.add(dict(page, address="https://p.org/3", text="Pay in 12 parts. 1\u2019299 or 45 800 m2, 37.5 m2. " + "100 101 102 " * 60 + "9" * 400), "D-p3")
+        other = " ([p](https://p.org/3))."
+        for said, right in (("$12.000", False), ("$45.800", True), ("$1.299", True), ("Has 45.800m2 and 37,5m2", True), ("It was 100 on 27 December 2026", True),
+                            ("Seen the 27 de diciembre de 2026 and 27/12/2026 and 2026-12-27", True), ("On December 27, 2026", True), ("Some 27", False)):
+            self.assertEqual(loose(said + other) == [], right, said)
+        self.assertEqual(len(loose("\n\n".join(f"It costs {n}.227" + link for n in range(20, 99)))), A.LOOSE + 1)
 
-        def same(url, quote, sentence="The change was 1,21 with the drug and 1,66 with placebo"):
-            return {"sentence": sentence, "url": url, "quote": quote, "origin": "o"}
+    def test_facts_that_decide(self):
+        rows = A.statements(DRAFT, self.pages)
+        got = A.checker_objections(rows, self.pages, facts={"facts": [
+            {"sentence": "There were reactions in 26,4 %", "verdict": "holds", "problem": "none"},
+            {"sentence": "There were reactions in 26,4 %", "verdict": "Incomplete", "problem": "Only of the first dose.", "change": "say it",
+             "url": "https://a.org/x_(1)", "quote": "Infusion-related reactions occurred in 26.4% of the participants"},
+            {"sentence": "A sentence that the draft has not got at all", "verdict": "old", "problem": "It is 2.", "serious": True},
+            {"sentence": "The agency refused it in 2024", "verdict": "wrong"}, {"verdict": "strange", "problem": "x"}, {}]})
+        self.assertEqual([(o["from"], o["statements"], o["evidence"]) for o in got], [("facts", [], ""), ("facts", ["S-005"], "")])
+        self.assertEqual(got[0]["problem"], 'Serious. This is no longer so. It is 2. About: "A sentence that the draft has not got at all"')
+        self.assertEqual(got[1]["problem"], "This is true, and without what follows it misleads. Only of the first dose. Proposed change: say it")
 
-        scout = {"new": [{"point": "p", "why": "w.", "kind": "experience of users", "url": "https://d.org/own", "quote": quote},
-                         {"point": "c", "against": True, "sentence": "The agency refused it in 2024", "url": "https://e.org/1"},
-                         {"point": "no address"}] + [{"point": "many", "url": "https://d.org/own"}] * 20,
-                 "confirms": [same("https://d.org/own", quote), same("https://d.org/own", quote), same("https://b.eu/no", "x"),
-                              same("https://c.org/copy", copy.split("\n")[3]), same("https://d.org/own", "words that nobody wrote there at all", "No more is known"),
-                              same("https://z.org/1", "x"), same("https://d.org/own", quote, "A sentence that the draft has not got"), "broken"]}
-        got = A.scout_objections(rows, pages, [scout])
-        self.assertEqual(len(got), A.FINDS)
-        self.assertEqual((got[0]["from"], got[0]["statements"], got[0]["evidence"]), ("scouts", [], ""))
-        self.assertIn("Kind of source: experience of users.", got[0]["problem"])
-        self.assertEqual(got[1]["statements"], ["S-006"])
-        self.assertIn("has not read", got[1]["evidence"])
-        found = A.confirmations(rows, pages, [scout])
-        self.assertEqual([c["against_it"] for c in found], [
-            "", "the draft cites that page", "it shares text with a page that the draft cites", "its quote is not on that page",
-            "the program has not read that page", "its sentence is not in the draft"])
-        self.assertEqual(A.confirmations_text(found).count("Also in"), 1)
-        self.assertEqual((A.confirmations(rows, pages, []), A.confirmations_text(found[1:])), ([], ""))
+    def test_a_fact_that_does_not_hold_is_told_without_more_words(self):
+        """The verdict says it all, or the page and its quote do: the form asked for lets the rest be empty."""
+        rows = A.statements(DRAFT, self.pages)
+        given = {"sentence": "There were reactions in 26,4 %", "problem": "", "change": ""}
+        got = A.fact_objections(rows, self.pages, [dict(given, verdict="unproved"), dict(
+            given, verdict="wrong", url="https://a.org/x_(1)", quote="Infusion-related reactions occurred in 26.4% of the participants")])
+        self.assertEqual([o["problem"] for o in got], ["No page that was opened shows this.", "This is wrong."])
+
+    def test_the_words_that_a_reviewer_meant_are_told_when_they_are_not_exactly_a_sentence(self):
+        rows = A.statements("## Detail\n\n" + "\n".join(f"- The sentence number {n} tells the price of the thing {n}." for n in range(9)), self.pages)
+        self.assertEqual(len(rows), 9)
+
+        def told(sentence):
+            return A.fact_objections(rows, self.pages, [{"sentence": sentence, "verdict": "wrong", "problem": "no"}])[0]
+
+        self.assertNotIn("About", told(rows[3]["text"])["problem"])
+        self.assertNotIn("About", told("**" + rows[3]["text"].lstrip("- ") + "**")["problem"])
+        self.assertNotIn("About", told(rows[3]["text"] + " " + rows[4]["text"])["problem"])
+        self.assertIn("thing 8", told(" ".join(r["text"] for r in rows))["problem"])        # it lands on the first four
+        near = told("The sentence number 3 tells the colour of the thing 3.")                 # and this one, on the most similar
+        self.assertEqual((near["statements"], "colour" in near["problem"]), ([rows[3]["id"]], True))
+
+    def test_a_reply_in_a_slightly_different_form_says_the_same(self):
+        rows = A.statements(DRAFT, self.pages)
+        fact = {"sentence": "There were reactions in 26,4 %", "verdict": "wrong", "problem": "a; 7", "serious": True, "url": "https://a.org/x_(1)"}
+        got = [A.fact_objections(rows, self.pages, [dict(fact, **odd)]) for odd in (
+            {}, {"serious": "true"}, {"problem": ["a", 7]}, {"url": ["https://a.org/x_(1)", "https://b.org"]}, {"verdict": "Wrong."})]
+        self.assertEqual(got, [got[0]] * 5)
+        self.assertTrue(got[0][0]["problem"].startswith("Serious. This is wrong. a; 7"))
+        left = A.left_objections(rows, self.pages, [{"what": 14, "against": "True"}])
+        self.assertEqual(left[0]["problem"], "You had this before you, and it goes against the answer: 14")
+
+    def test_what_the_author_had_and_left_out(self):
+        rows = A.statements(DRAFT, self.pages)
+        got = A.checker_objections(rows, self.pages, left_out=[
+            {"left_out": [{"what": "the price", "why": "it decides", "url": "https://a.org/x_(1)", "quote": "costs are high for every health system"},
+                          {"what": "other", "url": "https://a.org/x_(1)", "quote": "words that no page has at all here"}, {"why": "without what"}]},
+            {"left_out": [{"what": "a refusal", "sentence": "The agency refused it in 2024", "against": True, "serious": True, "url": "https://new.org/1"}]}])
+        self.assertEqual([(o["from"], o["statements"]) for o in got], [("left out", ["S-006"]), ("left out", []), ("left out", [])])
+        self.assertEqual(got[0]["problem"], "Serious. You had this before you, and it goes against the answer: a refusal")
+        self.assertIn("that page was not opened", got[0]["evidence"])
+        self.assertEqual((got[1]["problem"], got[1]["evidence"]), (
+            "You had this before you, and the answer does not say it: the price Why it matters: it decides", ""))
+        self.assertIn("did not find", got[2]["evidence"])
+
+    def test_the_objections_of_a_sentence_stand_together(self):
+        rows = A.statements(DRAFT, self.pages)
+        items = [A.objection("gaps", [], "g"), A.objection("a", ["S-005"], "b"), A.objection("a", ["S-006", "S-001"], "two"), A.objection("c", ["S-005"], "Serious. d"),
+                 A.objection("e", ["S-001"], "f"), A.objection("gaps", [], "Serious. h"), A.objection("i", ["S-999"], "lost")]
+        got = A.numbered(A.in_order(items, rows))
+        self.assertEqual([o["problem"] for o in got], ["f", "two", "Serious. d", "b", "Serious. h", "g", "lost"])
+        text = A.objections_text(got, rows)
+        self.assertEqual([text.count(rows[n]["text"]) for n in (0, 4, 5)], [2, 1, 1])        # the first, alone and beside another
+        self.assertEqual([line for line in text.split("\n") if line.startswith("## ")], [
+            "## On this sentence", "## On these sentences", "## On this sentence", "## On the whole answer"])
+        first, both = rows[0]["id"], [rows[0]["id"], rows[1]["id"]]
+        text = A.objections_text(A.numbered(A.in_order([A.objection("a", ids, "x") for ids in ([first], both, [first], both)], rows)), rows)
+        self.assertEqual((text.count("## On this sentence"), text.count("## On these sentences")), (1, 1))
+        self.assertEqual(A.objections_text([], rows), "")
+
+    def test_the_points_that_an_answer_has_to_settle(self):
+        value = {"needs": [{"need": " how\nmuch ", "why": "it pays"}, {"need": ""}, "x", {"why": "alone"}, {"need": "when", "url": "https://a.org/1"}]}
+        got = A.points(value, "needs", "need")
+        self.assertEqual(A.points_text("Mine", got), "Mine:\n1. how much Why: it pays\n2. when See: https://a.org/1")
+        self.assertEqual((A.points_text("", got)[:6], A.points_text("Mine", [])), ("1. how", ""))
+        for wrong in ({}, None, [], {"needs": "x"}, {"needs": None}):
+            self.assertEqual(A.points(wrong, "needs", "need"), [])
 
     def test_read_json(self):
         good = {"results": [{"id": "S-001"}]}
         for text in (json.dumps(good), "Here {it} is:\n```json\n" + json.dumps(good, indent=2) + "\n```\nDone."):
             self.assertEqual(A.read_json(text, "results"), good)
-        for text in ("", "no", '{"results": [', '{"other": []}', '{"results": "x"}', "{" * 5000):
+        for text in ("", "no", '{"results": [', '{"other": []}', '{"results": "x"}', "{" * 5000,
+                     '{"results": ["S-001 supported", "S-002"]}'):                            # it is not an empty list: it cannot be read
             with self.assertRaises(ValueError):
                 A.read_json(text, "results")
+        self.assertEqual(A.read_json('{"results": []}', "results"), {"results": []})
+        self.assertEqual(A.read_json('{"results": ["x", {"id": "S-001"}]}', "results"), good)
 
     def test_correction(self):
         lines = "O-01 | corrected | x\n- **O-02** | kept | y | z\n"
@@ -216,8 +275,18 @@ class Objections(Case):
         self.assertIn("empty", A.correction_fault(" ", DRAFT))
         self.assertIn("short answer", A.correction_fault(DRAFT.replace("Short answer", "Start"), DRAFT))
         self.assertIn("list of sources", A.correction_fault(DRAFT.split("## Sources")[0], DRAFT))
-        self.assertIn("60%", A.correction_fault(DRAFT.split("## Detail")[0] + "## Sources\n- [a](https://a.org/1)", DRAFT))
-
+        short = DRAFT.split("## Detail")[0] + "## Sources\n- [a](https://a.org/1)"
+        self.assertIn("60%", A.correction_fault(short, DRAFT))
+        self.assertIsNone(A.correction_fault(short, DRAFT, shorter=True))                    # the request gave a maximum, and it is whole
+        self.assertIn("list of sources", A.correction_fault(DRAFT.split("## Detail")[0], DRAFT, shorter=True))
+        bare = "One two three four ([a](https://a.org/1)). " * 9
+        for brief in ("Corrected.", bare[:42]):                      # nothing says whether it is the answer or a sentence on what was changed
+            self.assertIn("60%", A.correction_fault(brief, bare, shorter=True))
+        # The request may ask for a form with other headings, or without a list: one of the two marks is enough.
+        listed, unlisted = DRAFT.replace("Short answer", "Start"), DRAFT.split("## Sources")[0]
+        for long, brief in ((listed, short.replace("Short answer", "Start")), (unlisted, DRAFT.split("## Detail")[0])):
+            self.assertIn("60%", A.correction_fault(brief, long))
+            self.assertIsNone(A.correction_fault(brief, long, shorter=True))
 
     def test_length_is_that_of_the_body(self):
         self.assertEqual(A.length("## Respuesta corta\n\nUno dos ([c](https://c.org/1)).\n\n## Fuentes\n\n- [c](https://c.org/1)\n  - \"tres "
@@ -427,6 +496,68 @@ class FinalCheck(Case):
         bad = "«Infusion-related reactions happened in 90% of all children who took part in another study»"
         self.assertEqual(got["text"], DRAFT.replace(bad, "(cita retirada: no está en la página)"))
         self.assertEqual([c["kind"] for c in got["changes"]], ["quote-withdrawn"])
+
+    def test_what_was_read_through_a_search_engine_is_told(self):
+        said = "The first kettle broke in a week, and the shop sent another one that broke in two"
+        store(self.run_folder, [("https://f.org/1", "ok", said + ".")])
+        name = os.path.join(self.run_folder, "pages", "D-1.json")
+        with open(name, encoding="utf-8") as fh:
+            page = dict(json.load(fh), refused_with="http-403")
+        with open(name, "w", encoding="utf-8") as fh:
+            json.dump(page, fh)
+        text = 'It broke ([a](https://f.org/1))%s. Twice ([a](https://f.org/1)).\n\n## Sources\n\n- [a](https://f.org/1)\n  - "%s"\n'
+        told = "(read through a search engine, not on the page)"
+        got = self.check(text % ("", said), language="en")
+        self.assertEqual([c["kind"] for c in got["changes"]], ["extract"])
+        self.assertEqual(got["text"], (text % ("", said)).replace("https://f.org/1))", "https://f.org/1) " + told + ")", 1))
+        self.assertEqual(A.undo(got["text"], got["changes"]), text % ("", said))
+        self.assertEqual(self.check(text % (", read through a search engine", said), language="en")["changes"], [])
+        self.assertEqual(self.check(got["text"], language="en")["changes"], [])
+        for before in ("## What [owners](https://f.org/1) say\n\n", "```\nget [a](https://f.org/1)\n```\n\n"):
+            whole = before + text % ("", said)
+            self.assertTrue(self.check(whole, language="en")["text"].startswith(before + "It broke ([a](https://f.org/1) " + told))
+        self.assertEqual(self.check(text % (", read through Parallel", said), language="en")["changes"], [])
+        for other in ("in two parallel tests", "sold through parallel imports"):
+            self.assertEqual([c["kind"] for c in self.check(text % (", " + other, said), language="en")["changes"]], ["extract"])
+        other = "Nobody in the whole country has ever seen one of these kettles last for longer than a year"
+        got = self.check(text % (", through Keenable", other), language="es")
+        self.assertIn("(cita retirada: no está en lo que un buscador dio de la página)", got["text"])
+        pages = A.Pages(self.run_folder)
+        self.assertEqual((A.compared(text % ("", said), pages)["quotes"], A.compared(text % ("", said), pages)["given"]), (0, 1))
+        self.assertIn("which was not opened", A.faults(text % ("", other), pages, never, "en")[0]["problem"])
+
+    def test_an_edit_keeps_the_end_of_its_line(self):
+        text = '# A\n\n- it costs 10\n- it sells\n\n## Sources\n\n- [b](https://b.org/2)\n  - "The other figure is 12 now"\n- [c](https://c.org/3)\n'
+        for old, new in (("- it costs 10\n", "- it costs 12"), ('  - "The other figure is 12 now"\n', '  - "The other figure is 13 now"'),
+                         ("\n- [c](https://c.org/3)", "- [c, 2024](https://c.org/3)")):
+            for urls in (None, ["https://b.org/2", "https://c.org/3"]):
+                got, rows = A.repaired(text, [{"old": old, "new": new}], urls)
+                with self.subTest(old=old, urls=urls):
+                    self.assertEqual(got, text if rows[0]["refused"] else text.replace(old.strip("\n"), new))
+        apart = "## Sources\n\n[b](https://b.org/2)\n\n[c](https://c.org/3)\n"
+        self.assertEqual(A.repaired(apart, [{"old": "[b](https://b.org/2)\n\n", "new": "[b, 2024](https://b.org/2)"}], None)[0], apart.replace("[b]", "[b, 2024]"))
+        self.assertIn("- it costs 12\n- it sells", A.repaired(text, [{"old": "- it costs 10\n", "new": "- it costs 12"}], None)[0])
+
+    def test_the_notice_of_the_search_engine_is_whole_only_once(self):
+        """In a real answer it stood 28 times whole, and both judges found that it broke the reading."""
+        store(self.run_folder, [(f"https://f{n}.org/1", "ok", "The kettle broke in a week.") for n in (1, 2, 3)])
+        for name in os.listdir(os.path.join(self.run_folder, "pages")):
+            if name.endswith(".json"):
+                with open(os.path.join(self.run_folder, "pages", name), encoding="utf-8") as fh:
+                    page = dict(json.load(fh), refused_with="http-403")
+                with open(os.path.join(self.run_folder, "pages", name), "w", encoding="utf-8") as fh:
+                    json.dump(page, fh)
+        text = "One broke ([a](https://f1.org/1)).\n\nTwo broke ([b](https://f2.org/1)).\n\nThree broke ([c](https://f3.org/1)).\n"
+        for language, whole, short in (("en", "(read through a search engine, not on the page)", "(via a search engine)"),
+                                       ("es", "(leído a través de un buscador, no en la página)", "(vía buscador)"),
+                                       ("pt", "(lido através de um buscador, não na página)", "(via buscador)"),
+                                       ("fr", "(lu à travers un moteur de recherche, pas sur la page)", "(via un moteur de recherche)")):
+            with self.subTest(language=language):
+                got = self.check(text, language=language)
+                self.assertEqual((got["text"].count(whole), got["text"].count(short)), (1, 2))
+                self.assertLess(got["text"].index(whole), got["text"].index(short))
+                self.assertEqual(A.undo(got["text"], got["changes"]), text)
+                self.assertEqual(self.check(got["text"], language=language)["changes"], [])
 
     def test_a_near_quote_becomes_the_words_of_the_page(self):
         text = DRAFT.replace("26,4 %", "26 %").replace("was 1.21 with examplumab", "were 1.21 with examplumab")

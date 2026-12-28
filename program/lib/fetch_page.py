@@ -17,6 +17,7 @@ from email.utils import parsedate_to_datetime
 
 import captions
 import facts
+import streamed
 import textcache
 import urls
 
@@ -128,6 +129,8 @@ CHALLENGE_PHRASES = (
 CHALLENGE_HEADER_VALUE = "challenge"
 # A page with more text than this is an article, whatever it says about signing in.
 ARTICLE_CHARS = 2000
+# More than the abstract of a study with its references, and less than most whole studies.
+ABSTRACT_CHARS = 40000
 # Challenges that come with status 200. Articles write about challenges and ordinary pages protect their
 # forms, so a mark in the markup is needed and a sentence that is the title, or opens one of the first lines.
 CHALLENGE_SENTENCES = (
@@ -143,6 +146,10 @@ _CHALLENGE_MARK = re.compile(r"captcha|challenge[-_](?:form|platform|running|sta
 _CHALLENGE_LINE = re.compile(r"\W*(?:please )?(?:%s)" % "|".join(map(re.escape, CHALLENGE_SENTENCES)))
 _CHALLENGE_TITLE = re.compile(r"\W*(?:please )?(?:%s)(?: to continue| before accessing \S+)?\W*(?:\Z|[|\u2013\u2014-] )"
                               % "|".join(map(re.escape, CHALLENGE_TITLES)))
+# A check without a word, which a script solves and sends by itself: a page with no more text than this, where nobody sees a field, one
+# waits empty for the solution and another names the challenge.
+CHALLENGE_BARE_CHARS = 200
+_SOLUTION_FIELD = re.compile(r"(?:\A|.*[-_])(?:solution|answer|response|proof)(?:[-_]|\Z)")
 # A page that holds a cookie notice and less than this much other text gave no document.
 NOTICE_REST_CHARS = 200
 _NOTICE_TEXT = re.compile(
@@ -473,6 +480,19 @@ PAYWALL_PHRASES = (
     "abbonati per continuare a leggere", "abbonati per leggere", "per continuare a leggere, abbonati",
     "riservato agli abbonati", "\u8ba2\u9605\u540e\u9605\u8bfb", "\u8a02\u95b1\u5f8c\u95b1\u8b80", "\u4ed8\u8d39\u9605\u8bfb", "\u4ed8\u8cbb\u95b1\u8b80", "\u4f1a\u5458\u4e13\u4eab", "\u6703\u54e1\u5c08\u4eab")
 PAYWALL_MARKER = "paywall"
+# Those that stand where the open text ends. The others may be an offer anywhere in the page.
+_GO_ON = tuple(phrase for phrase in PAYWALL_PHRASES if re.search("contin|keep|unlock|seguir|weiter|la suite", phrase))
+# The wall of Substack. It sends everybody the text that stands before it, and the rest to nobody who has not paid.
+_SENDS_NO_MORE = re.compile(r'<div\b[^<>]{0,300} data-component-name="Paywall"')
+# Those that only offer a subscription: in a window they do not say that the article ends there.
+_OFFERS = ("become a subscriber to", "start your subscription", "already a subscriber")
+# What an element that covers the page says of itself, in its class, its ID or its role, or in its own style.
+_COVERS = re.compile(r"modal(?!it)|overlay|pop-?up|dialog")
+_STYLE_FIXED = re.compile(r"(?:^|[;\s])position\s*:\s*fixed(?![\w-])")
+# Where a node of the metadata stands: it is the page or its article, something of it, a part of its text, or about something else.
+_OWN, _NEAR, _PART, _ELSEWHERE = range(4)
+_OWN_KEYS = ("@graph", "mainentity", "mainentityofpage")
+_ELSEWHERE_KEYS = ("itemlistelement", "citation", "video", "audio", "image", "mentions", "ispartof", "about", "comment")
 # The part of a page that its metadata calls paid: a class or an ID, alone or on an element.
 _PAID_SELECTOR = re.compile(r"[a-z0-9]*[.#]([\w-]+)[\w.#-]*")
 MAX_PAID_SELECTORS = 50
@@ -567,7 +587,7 @@ class Page:
     access_sign: bool = False                  # a word, link, field or price that may stand for a closed door
     asks_access: bool = False                  # it asks to log in or to pay in order to see its content
     paywall: bool = False
-    paid_open: bool = False                    # a paid page that openly shows more than ARTICLE_CHARS characters
+    paid_open: bool = False                    # a paid page that openly shows more than ARTICLE_CHARS characters, or an abstract
     over_limit: bool = False                   # PDF only: its text passed the size or the time allowed
     sheets: list = field(default_factory=list)  # PDF only: the blocks of each page, empty for one without text
 
@@ -793,8 +813,8 @@ def _convert(body: bytes, content_type, headers: dict, env, pdftotext, timeout_s
     if main is None or main in SNIFF_TYPES:
         main = _sniff(body)
     if main in HTML_TYPES:
-        text = _decode(body, charset, sniff_meta=True)
-        return _open_part(_Reader(headers, today), headers, today, text)
+        text = streamed.in_place(_decode(body, charset, sniff_meta=True))
+        return _open_part(_Reader(headers, today, addresses=addresses), headers, today, text)
     if main in JSON_TYPES or main.endswith("+json"):
         return _json(body, headers, today)
     if main in ("text/plain", "application/octet-stream") and any(
@@ -835,12 +855,58 @@ def _free(value) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _types(value) -> list[str]:
+    """The types of a node of the metadata: one name or a list."""
+    return [one for one in (value if isinstance(value, list) else [value]) if isinstance(one, str)]
+
+
+def _kind(types: list[str]) -> str | None:
+    """What a node says that it is of a page: its "article", or another text that is read there, as a recipe; a "study"; the "page" itself; or
+    None for anything else, as a museum, a book or a video: when these are not free, the page that presents them may be."""
+    for kind, ends in (("study", "ScholarlyArticle"), ("article", ("Article", "Posting", "Report", "Recipe", "HowTo", "Review", "CreativeWork")),
+                       ("page", "Page")):
+        if any(one.endswith(ends) for one in types):
+            return kind
+    return None
+
+
+def _is_part(types: list[str]) -> bool:
+    """False for a node that another one holds as a work of its own, as an article of a collection."""
+    return not types or any(one.endswith(("WebPageElement", "CreativeWork")) for one in types)
+
+
+def _bare(address: object) -> str | None:
+    """A web address without what its other forms change: the scheme, "www.", a last bar and the place in the page."""
+    if not isinstance(address, str) or not address.strip().startswith(("http://", "https://")):
+        return None
+    return address.strip()[:MAX_LINK_CHARS].split("://", 1)[1].partition("#")[0].rstrip("/").removeprefix("www.")
+
+
+def _address(low: dict) -> str | None:
+    """The address that a node of the metadata gives itself."""
+    for key in ("url", "mainentityofpage", "@id"):
+        value = low.get(key)
+        found = _bare(value.get("@id") or value.get("url") if isinstance(value, dict) else value)
+        if found is not None:
+            return found
+    return None
+
+
 def _open_part(reader: "_Reader", headers: dict, today, text: str) -> Page:
     """The page; of one that says it is paid, when it openly shows more than ARTICLE_CHARS characters, that text
     alone. The part it marks as paid is not openly shown, even when the server sent it: it neither counts nor is
-    kept. A part whose selector is missing or cannot be read leaves the page closed."""
+    kept. A part whose selector is missing or cannot be read leaves the page closed. When its metadata says nothing and
+    the wall is known by its name and its words, or when the site is known to send no more, the open text is what stands before the wall;
+    but a wall that covers the page closes it, as what it covers stands before it too, unless its site says that the article is free. Of a study
+    that is not free and names no part, what is shown is the abstract, however short: it is given as the open part. A text of more than
+    ABSTRACT_CHARS characters may be the study itself, hidden by a style sheet to whoever has not paid: it stays closed."""
     page = reader.read(text)
-    if not page.paywall or page.text_chars <= ARTICLE_CHARS or reader.unread_part or reader.part_open:
+    last = _SENDS_NO_MORE.search(text)
+    if reader.paid_study and not page.paywall:
+        page.paywall, page.paid_open = True, page.text_chars <= ABSTRACT_CHARS
+        return page
+    closed = not reader.paid_selectors if reader.not_free else reader.covered
+    if not page.paywall or page.text_chars <= ARTICLE_CHARS or reader.unread_part or reader.part_open or closed and last is None:
         return page
     paid = set()
     for selector in reader.paid_selectors:
@@ -849,11 +915,13 @@ def _open_part(reader: "_Reader", headers: dict, today, text: str) -> Page:
             if match is None:
                 return page
             paid.add(match.group(1))
-    shown = _Reader(headers, today, paid=frozenset(paid)).read(text)
+    wall = last.start() if last is not None else None if reader.not_free else reader.wall
+    shown = _Reader(headers, today, paid=frozenset(paid)).read(text[:wall])
     if shown.text_chars <= ARTICLE_CHARS:
         return page
     shown.paywall = shown.paid_open = True
     shown.folded_text = ""
+    shown.title, shown.dates = page.title, page.dates        # they may stand after the wall
     return shown
 
 
@@ -1221,13 +1289,19 @@ class _Reader:
     name, or is ignored when none is open, so the total work is proportional to the markup. Visible
     text inside any hidden element stays hidden, whatever markup it holds."""
 
-    def __init__(self, headers: dict, today, paid: frozenset | None = None) -> None:
+    def __init__(self, headers: dict, today, paid: frozenset | None = None, addresses=()) -> None:
         self.headers = headers
         self.today = today
+        self.addresses = addresses      # of the page: the one that was asked for and the one where it ended
         self.paid = paid                # classes and IDs of the paid part of the page, whose text is left out
         self.paid_selectors: list = []  # as its metadata gives them
         self.unread_part = False        # its metadata names a part that cannot be found by a selector
         self.part_open = False          # a part in the attributes of the page, until its selector comes
+        self.part_paid = False          # its metadata names a part, or says that one is not free
+        self.says_paid = False          # something of the page, whatever it is, is not free
+        self.articles: list = []        # [kind, free or not, address] of the nodes of the metadata that may be the page or its article
+        self.items: list = []           # the open elements with an itemscope: [place in stack, where it stands (_OWN ...), its article]
+        self.paid_study = False
         self.stack: list = []           # (name, flags, heading level, visible count at push)
         self.open: dict = {}            # name -> stack positions of the open elements of that name
         self.scope_at: list = []        # stack positions of open scope-bounding elements
@@ -1253,6 +1327,7 @@ class _Reader:
         self.noscript_js = False
         self.password = False
         self.challenge_mark = False
+        self.shown_field = self.solution_field = self.challenge_field = False
         self.signs: list = []           # addresses and labels of links, buttons and fields
         self.sign_chars = 0
         self.label = None               # the open button or link: [its element, the pieces of its text, its address]
@@ -1260,7 +1335,16 @@ class _Reader:
         self.named: list = []           # the names that buttons, links, images and fields carry in their attributes
         self.labels: list = []          # the texts of the buttons and links, lower case
         self.paywall_marker = False
-        self.not_free = False
+        self.at = self.buf_at = 0       # where in the page the reading is, and where the text of buf begins
+        self.wall_box: list | None = None  # the open element named after the paywall: [its place in stack, where it begins, its words]
+        self.wall: int | None = None    # where the first wall begins: such an element with a phrase of a paywall, or a text that is one
+        self.walls = 0                  # the elements named after the paywall
+        # The open elements that cover the page: [place in stack, walls before it, and characters and pieces of covers_said before it].
+        self.covers: list = []
+        self.covers_said: list = []
+        self.covers_chars = 0
+        self.covered = False            # one of them says that the article ends there
+        self.not_free = False           # its metadata says that the page is paid, or a part of it
         self.title: str | None = None
         self.meta_title: str | None = None
         self.publisher: str | None = None
@@ -1282,6 +1366,7 @@ class _Reader:
         tags = 0
         while i < n:
             lt = s.find("<", i)
+            self.at = i
             if lt == -1:
                 self.text(s[i:])
                 break
@@ -1291,6 +1376,7 @@ class _Reader:
                 self.hidden_piece(s[lt:])
                 break
             tags += 1
+            self.at = lt
             i = self.markup(s, lt)
         return self.finish()
 
@@ -1383,6 +1469,8 @@ class _Reader:
                 self.labels.append(_collapse(attrs.get("value") or "").lower())
             elif name in ("a", "button") or role == "button":
                 self.label = [name, [], (attrs.get("href") or "").strip()]
+        if name in ("input", "textarea", "select"):
+            self.form_field(attrs)
         if name in _RAWTEXT_END and not (foreign and name == "title"):
             content, after = self.raw_end(s, name, j)
             self.raw_element(name, attrs, content)
@@ -1425,10 +1513,38 @@ class _Reader:
             self.boundary(name)
         if flags & (1 << _HIDDEN):
             self.flush_hidden()
+        parent = self.items[-1] if self.items else None
         self.push(name, flags, level, mark)
+        if name not in ("html", "body"):
+            if PAYWALL_MARKER in marker:
+                self.walls += 1
+                self.wall_box = self.wall_box or [len(self.stack) - 1, self.at, []]
+            if self.covers_page(name, attrs, marker):
+                self.covers.append([len(self.stack) - 1, self.walls, self.covers_chars, len(self.covers_said)])
+        if "itemscope" in attrs:
+            self.item_start(attrs, parent)
         if name == "time":
             self.time_start(attrs)
         return j
+
+    @staticmethod
+    def covers_page(name: str, attrs: dict, marker: str) -> bool:
+        """A window over the page. A dialog without "open" is not shown."""
+        if name == "dialog":
+            return "open" in attrs
+        return bool(_COVERS.search(marker + " " + attrs.get("role", "").lower()) or attrs.get("aria-modal", "").strip().lower() == "true"
+                    or _STYLE_FIXED.search(_strip_css_comments(attrs.get("style", "").lower())))
+
+    def form_field(self, attrs: dict) -> None:
+        name, kind = (attrs.get("name") or "").lower(), (attrs.get("type") or "").strip().lower()
+        if kind in ("submit", "button", "image", "reset"):
+            return                                           # nobody writes in it
+        if kind != "hidden" and not self.hidden:
+            self.shown_field = True
+        elif _SOLUTION_FIELD.match(name):
+            self.solution_field = self.solution_field or not attrs.get("value")
+        elif "challenge" in name:
+            self.challenge_field = True
 
     def raw_element(self, name: str, attrs: dict, content: str) -> None:
         if name == "title":
@@ -1603,6 +1719,12 @@ class _Reader:
         if flags & (1 << _HIDDEN):
             self.flush_hidden()
         self.stack.pop()
+        if self.covers and len(self.stack) == self.covers[-1][0]:
+            self.end_cover()
+        if self.items and len(self.stack) == self.items[-1][0]:
+            self.items.pop()
+        if self.wall_box is not None and len(self.stack) == self.wall_box[0]:
+            self.end_wall_box()
         if name == "sup":
             self.edge = None if self.edge == "start" else "end"        # "start": it showed no text
         elif name == "msup":
@@ -1624,6 +1746,24 @@ class _Reader:
                 self.empty_root = True
         if name == "time":
             self.time_end()
+
+    def end_wall_box(self) -> None:
+        _place, begins, words = self.wall_box
+        self.wall_box = None
+        said = _collapse("".join(words)).lower()
+        if any(phrase in said for phrase in PAYWALL_PHRASES):
+            self.wall = begins if self.wall is None else min(begins, self.wall)
+
+    def end_cover(self) -> None:
+        """A window closes the page when it says that the article goes on for who pays. An element with the text of an article is no window, and
+        one that is not named after the paywall must say it beyond doubt."""
+        _place, walls, chars, begins = self.covers.pop()
+        if not self.covered and self.covers_chars - chars <= ARTICLE_CHARS:
+            said = _collapse("".join(self.covers_said[begins:])).lower()
+            named = self.wall_box is not None or self.walls > walls
+            self.covered = any(phrase in said and phrase not in _OFFERS for phrase in (PAYWALL_PHRASES if named else _GO_ON))
+        if not self.covers:
+            self.covers_said, self.covers_chars = [], 0
 
     def count(self, flags: int, step: int) -> None:
         c = self.c
@@ -1663,6 +1803,13 @@ class _Reader:
             return              # between the elements of a formula, a space or a line break is only layout
         if self.edge is not None:
             self.superscript(t)
+        if not self.buf:
+            self.buf_at = self.at
+        if self.wall_box is not None:
+            self.wall_box[2].append(t)
+        if self.covers:
+            self.covers_said.append(t)
+            self.covers_chars += len(t)
         self.buf.append(t)
         if not blank:
             self.buf_text = True
@@ -1738,6 +1885,8 @@ class _Reader:
         block = _safe_block(textcache.Block(kind, level, text))
         if block is not None:
             self.blocks.append(block)
+            if self.wall is None and any(phrase in block.text.lower() for phrase in _GO_ON):
+                self.wall = self.buf_at
 
     def flush_hidden(self) -> None:
         if self.fbuf:
@@ -1789,7 +1938,7 @@ class _Reader:
             value = content.strip()
             if self.doi is None and (key in ("citation_doi", "prism.doi") or value.lower().startswith(("doi:", "10."))):
                 self.doi = _field(value, MAX_FIELD_CHARS)
-        elif key == META_FREE:
+        elif key == META_FREE and "itemprop" not in attrs:
             if _free(content) is False:
                 self.not_free = True
 
@@ -1837,16 +1986,18 @@ class _Reader:
             data = json.loads(content)
         except Exception:  # malformed, too deep or too large numbers: no metadata from it
             return self.unread_metadata(content)
-        queue = deque([data])
+        queue = deque([(data, _OWN)])
         seen = 0
         while queue and seen < MAX_JSONLD_NODES:
-            node = queue.popleft()
+            node, place = queue.popleft()
             seen += 1
             if isinstance(node, list):
-                queue.extend(node[:MAX_JSONLD_NODES])
+                queue.extend((one, place) for one in node[:MAX_JSONLD_NODES])
                 continue
             if not isinstance(node, dict):
                 continue
+            names = {key.lower(): value for key, value in node.items() if isinstance(key, str)}
+            self.node_free(_types(names.get("@type")), _free(names.get(META_FREE)), place, _address(names))
             for key, value in list(node.items())[:MAX_JSONLD_NODES]:
                 low = key.lower() if isinstance(key, str) else ""
                 if low == "datepublished" and isinstance(value, str):
@@ -1857,35 +2008,75 @@ class _Reader:
                     name = value.get("name") if isinstance(value, dict) else value
                     if isinstance(name, str) and _field(name, MAX_FIELD_CHARS):
                         self.publisher = _field(name, MAX_FIELD_CHARS)
-                elif low == "isaccessibleforfree":
-                    if _free(value) is False:
-                        self.not_free = True
-                if isinstance(value, (dict, list)):
-                    queue.append(value)
-            self.paid_part(node)
+                if low == "haspart" and value:
+                    queue.extend(self.parts(names, place))
+                elif isinstance(value, (dict, list)) and low != "speakable":     # its selectors name what may be read aloud
+                    queue.append((value, self.place(low, place)))
+            if "cssselector" in names and place != _ELSEWHERE and _free(names.get(META_FREE)) is not True:
+                value = names["cssselector"]
+                for one in value if isinstance(value, list) and value else [value]:
+                    self.selector(one)
         if queue:
             self.unread_metadata(content)
 
-    def paid_part(self, node: dict) -> None:
-        """Keep the selectors that a node of the metadata gives, unless it says that its part is free. Whether the
-        page is a paid one is known only at its end, and a part need not repeat it."""
-        low = {key.lower(): value for key, value in node.items() if isinstance(key, str)}
-        if "cssselector" in low and _free(low.get(META_FREE)) is not True:
-            value = low["cssselector"]
-            for one in value if isinstance(value, list) and value else [value]:
-                self.selector(one)
-        parts = low.get("haspart") or []
-        for part in parts if isinstance(parts, list) else [parts]:
-            names = {key.lower(): value for key, value in part.items()} if isinstance(part, dict) else {}
-            if "cssselector" not in names and _free(names.get(META_FREE)) is not True:
+    @staticmethod
+    def place(key: str, place: int) -> int:
+        """Where a node stands, by the name under which another one holds it and where that one stands."""
+        return _ELSEWHERE if place == _ELSEWHERE or key in _ELSEWHERE_KEYS else place if key in _OWN_KEYS else _NEAR
+
+    def node_free(self, types: list, free: bool | None, place: int, address: str | None) -> list | None:
+        """Keep what a node says of its free access, and whether it may be the page or its article. Which one is, is known at the end."""
+        if free is False and place != _ELSEWHERE:
+            self.says_paid = True
+            self.part_paid = self.part_paid or place == _PART
+        kind = _kind(types) if place == _OWN else None
+        if kind is None:
+            return None
+        self.articles.append([kind, free, address])
+        return self.articles[-1]
+
+    def parts(self, names: dict, place: int) -> list:
+        """The parts of a node, each with where it stands. One that is a work of its own is about something else, and so is one that no selector
+        names in an article that says it is free. A part that is not free and has no selector cannot be left out."""
+        held, found = names["haspart"], []
+        for part in held if isinstance(held, list) else [held]:
+            low = {key.lower(): value for key, value in part.items() if isinstance(key, str)} if isinstance(part, dict) else {}
+            named = "cssselector" in low
+            if place == _ELSEWHERE or not named and (_free(names.get(META_FREE)) is True or not _is_part(_types(low.get("@type")))):
+                found.append((part, _ELSEWHERE))
+                continue
+            found.append((part, _PART))
+            if not named and _free(low.get(META_FREE)) is not True:
                 self.unread_part = True
+        return found
+
+    def item_start(self, attrs: dict, parent: list | None) -> None:
+        """An element that holds a node of the metadata in its attributes. Without an itemprop it stands by itself, wherever it is."""
+        names, types = attrs.get("itemprop", "").lower().split(), attrs.get("itemtype", "").split()
+        place = parent[1] if names and parent is not None else _OWN
+        for name in names:
+            if name == "haspart":
+                place = _PART if place != _ELSEWHERE and _is_part(types) else _ELSEWHERE
+            else:
+                place = self.place(name, place)
+        self.items.append([len(self.stack) - 1, place, self.node_free(types, None, place, _bare(attrs.get("itemid")))])
 
     def paid_item(self, attrs: dict) -> None:
-        """The same from the attributes of the page. Here every selector counts as one of a paid part."""
+        """What an attribute of the page says of its free access. Here every selector counts as one of a paid part."""
         names, value = attrs["itemprop"].lower().split(), attrs.get("content")
-        if META_FREE in names and _free(attrs.get("href") if value is None else value) is False:
-            self.not_free = True
-        if "haspart" in names:
+        _at, place, article = self.items[-1] if self.items else (0, _OWN, None)
+        if article is not None and article[2] is None and {"url", "mainentityofpage"}.intersection(names):
+            article[2] = _bare(attrs.get("href") or value or attrs.get("itemid"))
+        if place == _ELSEWHERE:
+            return
+        if META_FREE in names:
+            free = _free(attrs.get("href") if value is None else value)
+            if free is False:
+                self.node_free([], free, place, None)
+                self.not_free = self.not_free or not self.items             # outside any node it speaks of the page
+            if article is not None and article[1] is not False:
+                article[1] = free
+        if "haspart" in names and _is_part(attrs.get("itemtype", "").split()):
             self.unread_part = self.unread_part or self.part_open
             self.part_open = True
         if "cssselector" in names:
@@ -1893,6 +2084,7 @@ class _Reader:
             self.part_open = False
 
     def selector(self, value) -> None:
+        self.part_paid = True
         if isinstance(value, str) and len(value) <= MAX_FIELD_CHARS and len(self.paid_selectors) < MAX_PAID_SELECTORS:
             self.paid_selectors.append(value)
         else:
@@ -1903,11 +2095,29 @@ class _Reader:
         low = content.lower()
         self.unread_part = self.unread_part or "cssselector" in low or "haspart" in low
 
+    def settle(self) -> None:
+        """What the metadata says of the page, once it is all read. Several articles, each with an address of its own, are a list: of them only
+        the one with the address of this page is its article. A page need not repeat what one of its parts says."""
+        if len({address for kind, _said, address in self.articles if kind != "page" and address is not None}) > 1:
+            here = {_bare(address) for address in (self.canonical, *self.addresses)} - {None}
+            here |= {address.partition("?")[0].rstrip("/") for address in here}
+            self.articles = [one for one in self.articles if one[0] == "page" or one[2] is None or one[2] in here]
+        paid = {kind for kind, free, _where in self.articles if free is False}
+        self.not_free = self.not_free or bool(paid - {"study"}) or self.part_paid and self.says_paid
+        self.paid_study = "study" in paid
+        if any(free for _kind, free, _where in self.articles):
+            self.covered = False                    # its site says that it is free: a style sheet shows that window when the free ones are spent
+
     # -------------------------------------------------- end of the page
 
     def finish(self) -> Page:
         self.flush()
         self.flush_hidden()
+        while self.covers:
+            self.end_cover()
+        if self.wall_box is not None:
+            self.end_wall_box()
+        self.settle()
         if self.time_capture is not None:
             self.time_end()
         for name, flags, level, mark in self.stack:
@@ -1928,10 +2138,11 @@ class _Reader:
         asks = chars > MAX_ACCESS_CHARS or any(sentence in lines for sentence in CHALLENGE_TITLES) or _asks_access(
             own_title, blocks, self.links, self.named, self.folded_parts, self.language, signed) or (
             signed and self.sign_chars >= MAX_SIGN_CHARS)
-        challenged = _challenge_page(self.headers, own_title, blocks, chars, self.challenge_mark)
+        challenged = _challenge_page(self.headers, own_title, blocks, chars, self.challenge_mark) or (
+            chars <= CHALLENGE_BARE_CHARS and self.solution_field and self.challenge_field and not self.shown_field)
         notice = _notice_only(own_title, blocks, chars, self.labels)
         login = chars <= ARTICLE_CHARS and _asks_login(visible) and (self.password or _asks_login(heads))
-        paywall = self.not_free or (self.paywall_marker and any(p in visible for p in PAYWALL_PHRASES))
+        paywall = self.not_free or self.covered or (self.paywall_marker and any(p in visible for p in PAYWALL_PHRASES))
         app_shell = not self.content_text and (
             (self.empty_root and self.script_src) or self.noscript_js)
         title = self.title or self.meta_title

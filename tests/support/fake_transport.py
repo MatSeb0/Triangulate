@@ -17,7 +17,7 @@ OfflineCase removes it at tear-down.
   error="connect" (or another kind) raises that failure after the delay.
 - A body longer than max_bytes comes back cut, with truncated True.
 - Records: t.lookups (host per resolve call) and t.requests (one dict per send: scheme, host, ip, port,
-  target, headers, timeout, max_bytes, url).
+  target, headers, timeout, max_bytes, url, and body, None for a GET).
 """
 
 from __future__ import annotations
@@ -99,11 +99,11 @@ class FakeTransport:
         return list(answer)
 
     def send(self, *, scheme: str, host: str, ip: str, port: int, target: str, headers, timeout: float,
-             max_bytes: int) -> net.RawResponse:
+             max_bytes: int, body: bytes | None = None) -> net.RawResponse:
         shown = "[" + host + "]" if ":" in host else host
         url = scheme + "://" + shown + ("" if port == DEFAULT_PORTS[scheme] else ":" + str(port)) + target
         self.requests.append({"scheme": scheme, "host": host, "ip": ip, "port": port, "target": target,
-                              "headers": list(headers), "timeout": timeout, "max_bytes": max_bytes, "url": url})
+                              "headers": list(headers), "timeout": timeout, "max_bytes": max_bytes, "url": url, "body": body})
         if ip in self.refused:
             raise net.TransportError(self.refused[ip])
         queue = self.routes.get(url)

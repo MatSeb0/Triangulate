@@ -5,11 +5,13 @@ and tags hold two words of the query, or three when no site was named. A questio
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime, timezone
 
 import apis
 import connect
 
+_WRONG = re.compile(rb'"error_name"\s*:\s*"bad_parameter"')
 MAX_SITES = 2
 WORD_COUNTS = (3, 2)
 DEFAULT_SITE = "stackoverflow"
@@ -71,8 +73,8 @@ def search(ask, query: str, n: int):
     for site in sites:
         left = max(1, n // len(sites))
         for text in connect.shorter(query, WORD_COUNTS):
-            answer, stop = _ask(ask, {"q": text, "site": site, "order": "desc", "sort": "relevance", "answers": 1,
-                                      "pagesize": 30})
+            answer, stop = paced(ask, "search", {"q": text, "site": site, "order": "desc", "sort": "relevance", "answers": 1,
+                                                 "pagesize": 30})
             for row in connect.rows(answer, "items"):
                 title = html.unescape(row["title"]) if isinstance(row.get("title"), str) else ""
                 tags = row.get("tags") if isinstance(row.get("tags"), list) else []
@@ -96,13 +98,14 @@ def _sites(asked: list) -> list:
     return best[:MAX_SITES]
 
 
-def _ask(ask, params: dict) -> tuple:
+def paced(ask, endpoint: str, params: dict, tail: str = "") -> tuple:
     """The answer, and what ends the search after it, or None. The limits it names (a pause before the next call, in
     seconds, and the calls left today) are set at once: whoever reads the results may stop at any of them."""
     try:
-        answer = ask("search", params)
+        answer = ask(endpoint, params, tail=tail)
     except connect.Stop as stop:
-        if stop.result.outcome == "refused":    # status 400 is also how the service tells a caller that asks too much
+        # Status 400 is how the service tells a caller that asks too much, and also that it has no site of that name.
+        if stop.result.outcome == "refused" and not _WRONG.search(ask.answered.body or b""):
             ask.calls.close()
         raise
     pause = answer.get("backoff")

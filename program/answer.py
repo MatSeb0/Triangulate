@@ -1,8 +1,9 @@
-"""The answer as text: its statements, links and quotes, the packets for the checkers, the objections and the final check.
+"""The answer as text: its statements, links and quotes, the objections and the final check.
 
 Nothing here writes a file, asks a model or opens a page by itself. The final check returns a list of small changes, each
 in the place of one quote or just after one link, and whatever goes wrong inside it gives back the text it received.
 """
+import bisect
 import difflib
 import json
 import os
@@ -10,19 +11,24 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-PACKET = 40              # sentences in a packet
-PACKETS = 4
-PASSAGES, PASSAGE_CHARS = 2, 700
-TABLE_CHARS = 2000
-VERDICTS = ("supported", "partly", "not-supported", "contradicted", "unreadable", "needs-source", "no-source-needed")
-AGAINST_A_SOURCE = VERDICTS[:4]
+PASSAGE_CHARS = 700
+FACTS = ("holds", "incomplete", "old", "unproved", "wrong")      # what is said of each fact that decides
+SERIOUS = "Serious. "
 
+# How an author may have said already that a page was read through a search engine, besides the words of NOTICES.
+NAMED = re.compile(r"(?i:keenable|motor de búsqueda)|(?i:through|via|vía|través de|através d[eo]|à travers) Parallel\b")
 # The only words that this program can add to an answer.
 NOTICES = {
-    "en": ("(quote withdrawn: not on the page)", "(I could not open this page)"),
-    "es": ("(cita retirada: no está en la página)", "(no pude abrir esta página)"),
-    "pt": ("(citação retirada: não está na página)", "(não consegui abrir esta página)"),
-    "fr": ("(citation retirée : absente de la page)", "(je n'ai pas pu ouvrir cette page)"),
+    "en": ("(quote withdrawn: not on the page)", "(I could not open this page)",
+           "(quote withdrawn: not in what a search engine gave of the page)", "(read through a search engine, not on the page)", "(via a search engine)",
+           "search engine"),
+    "es": ("(cita retirada: no está en la página)", "(no pude abrir esta página)",
+           "(cita retirada: no está en lo que un buscador dio de la página)", "(leído a través de un buscador, no en la página)", "(vía buscador)", "buscador"),
+    "pt": ("(citação retirada: não está na página)", "(não consegui abrir esta página)",
+           "(citação retirada: não está no que um buscador deu da página)", "(lido através de um buscador, não na página)", "(via buscador)", "buscador"),
+    "fr": ("(citation retirée : absente de la page)", "(je n'ai pas pu ouvrir cette page)",
+           "(citation retirée : absente de ce qu'un moteur de recherche a donné de la page)",
+           "(lu à travers un moteur de recherche, pas sur la page)", "(via un moteur de recherche)", "moteur de recherche"),
 }
 
 
@@ -62,10 +68,12 @@ OPEN, CLOSE = "\"“«„「", "\"”»“」"
 TWO_QUOTES = re.compile(r"[\"”»」]\s*(?:[;,/|·…]|\.{3}|\[(?:…|\.{3})\]|\b(?:y|e|and|et)\b|\s)*\s*[\"“«„「](?=\S)")
 OUR_FAULTS = ("program-error", "host-busy")      # reasons of web.py that say nothing of the page
 FOLDED = "it stands only in a folded part of the page"
+NOT_GIVEN = "not in what a search engine gave of the page"
 TABLE = re.compile(r"\bT-[0-9a-f]{8}\b")          # what an operation of `table` gave, R/tables/results/
 DEFINITION = re.compile(r"^ {0,3}\[([^\[\]\n]+)\]:[ \t]*<?(https?://[^\s<>]+)>?[^\n]*(?:\n|\Z)", re.M)
 REFERENCE = re.compile(r"\[([^\[\]\n]+)\]\[([^\[\]\n]*)\]")
 QUOTE_MIN = 12           # characters; a shorter one is a word between quotation marks, not a quote
+BRIEF = "it has less than 60% of the draft's words"
 
 
 def clean_url(url):
@@ -210,13 +218,15 @@ def source_tables(text):
 
 
 def compared(text, pages):
-    """What the last check could compare: {links: addresses, quotes: how many of the list, without: the sources of the list that have
+    """What the last check could compare: {links: addresses, quotes: how many of the list, given: how many more, of
+    pages of which only the extract of a search engine was read, without: the sources of the list that have
     no such quote nor a result of `table`, listed: whether a list of sources was recognised}."""
     lines = lines_of(text)
     listed, quotes = source_lines(lines), [q for q in source_quotes(text) if pages.state(q["url"]) == "ok" and not pages.counted(q)]
     held = {key(q["url"]) for q in quotes} | {key(url) for url, name in source_tables(text) if pages.table(url, name)}
     entries = [links(lines[i][1])[0][2] for i in sorted(listed) if links(lines[i][1]) and (opens_entry(lines[i][1]) or "|" in lines[i][1])]
-    return {"links": len({key(u) for _a, _z, u in links(text)}), "quotes": len(quotes), "listed": bool(listed),
+    given = sum(bool(pages.get(q["url"]).get("refused_with")) for q in quotes)
+    return {"links": len({key(u) for _a, _z, u in links(text)}), "quotes": len(quotes) - given, "given": given, "listed": bool(listed),
             "without": [url for url in dict.fromkeys(entries) if key(url) not in held]}
 
 
@@ -224,6 +234,17 @@ def said_of_tables(text):
     """{T-id: the line of the list of sources that names it}."""
     lines = lines_of(text)
     return {name: " ".join(lines[i][1].split())[:300] for i in sorted(source_lines(lines)) for name in TABLE.findall(lines[i][1])}
+
+
+def counted_text(text, pages, most=3000):
+    """What the program counted in the data files that the answer cites: the command of the author and what it gave."""
+    out = []
+    for url, name in dict.fromkeys(source_tables(text)):
+        row = pages.table(url, name)
+        if row:
+            out.append(f"{name}, in {url}\nCommand: {row['command']}\nIt gave: {row['text'][:most]}\n"
+                       f"({'; '.join([row['counts'], *row['assumed'], *row['notes']])})")
+    return "\n\n".join(out) or "None."
 
 
 def inline(text):
@@ -316,7 +337,7 @@ class Pages:
     whose text is what the operations on them gave."""
 
     def __init__(self, run):
-        self.by_key, self.tables, folder = {}, {}, os.path.join(run, "pages")
+        self.by_key, self.by_doc, self.tables, folder = {}, {}, {}, os.path.join(run, "pages")
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             if name.endswith(".json"):
                 try:
@@ -369,6 +390,8 @@ class Pages:
         page["doc"] = doc
         if page.get("state") == "ok" and not (page.get("text") or "").strip():
             page.update(state="error", reason="no text could be read")
+        if (self.by_doc.get(doc) or {}).get("state") != "ok":        # a file that was read and also counted has one number: its text stays
+            self.by_doc[doc] = page      # all of them: of two that answer to one address, by_key holds one
         for address in (page.get("address"), page.get("final_address")):
             if address and (self.by_key.get(key(address)) or {}).get("state") != "ok":
                 self.by_key[key(address)] = page
@@ -380,12 +403,23 @@ class Pages:
         return (self.get(url) or {}).get("state") or "not-opened"
 
 
-# ---------------------------------------------------------------- statements and packets
+# ---------------------------------------------------------------- statements
 
 def plain(text):
     """The words of a sentence: no links, marks or doubled spaces, in lower case."""
     text = LINK.sub(lambda m: m.group(1), text)
     return " ".join(re.sub(r"[*_`#>|()\[\]]", " ", BARE.sub(" ", text)).casefold().split())
+
+
+def sense(s):
+    """What a sentence tells who checks it: its words, its sources and the names of its columns. With another of them it is another sentence."""
+    return plain(s["text"]), tuple(sorted({key(u) for u in s["urls"]})), plain(s["columns"])
+
+
+def opening(text, most=60):
+    """The first words of a sentence, without its links, to tell which one it is."""
+    words = " ".join(re.sub(r"\(\W*\)|[*_`#>|\[\]]", " ", BARE.sub(" ", LINK.sub(" ", text))).split()).rstrip(" .,:;")
+    return words if len(words) <= most else words[:most].rsplit(" ", 1)[0] + "…"
 
 
 def statements(text, pages):
@@ -429,67 +463,6 @@ def statements(text, pages):
     return out
 
 
-def judged(rows):
-    """The statements that go to the checkers, at most 160: the short answer, then those with a source, then the rest."""
-    order = sorted(rows, key=lambda s: (s["part"] != "short", not s["urls"]))[:PACKET * PACKETS]
-    return sorted(order, key=lambda s: s["id"].zfill(9))
-
-
-def packets(rows, text, pages):
-    chosen, quotes, named, said = judged(rows), {}, {}, said_of_tables(text)
-    for q in source_quotes(text):
-        if not pages.counted(q):
-            quotes.setdefault(key(q["url"]), []).append(q["quote"])
-    for url, name in source_tables(text):
-        named.setdefault(key(url), []).append(name)
-    return ["\n\n".join(packet_entry(s, pages, quotes, named, said) for s in chosen[i:i + PACKET])
-            for i in range(0, len(chosen), PACKET)]
-
-
-def nearest_tables(text, held, most=2):
-    """Of the results of a file, those that share most figures and words with the sentence."""
-    def shared(row):
-        return len(set(re.findall(r"\w{4,}|\d+", plain(text))) & set(re.findall(r"\w{4,}|\d+", (row["command"] + row["text"]).casefold())))
-    return sorted(held, key=shared, reverse=True)[:most]
-
-
-def packet_entry(s, pages, quotes, named=None, said=None):
-    out = [f"### {s['id']}" + (" (short answer)" if s["part"] == "short" else "")]
-    if s["columns"]:
-        out.append("Columns of its table: " + s["columns"])
-    out.append("Sentence: " + s["text"])
-    if not s["urls"]:
-        out.append("Source: none")
-    for url in s["urls"]:
-        page = pages.get(url)
-        out.append(f"Source: {url} (page: {pages.state(url)})")
-        given = quotes.get(key(url), [])
-        out += [f'Quote given: "{q}"' for q in nearest_quotes(s["text"], given)]
-        held = pages.tables.get(key(url))
-        if held:
-            own = [held[name] for name in (named or {}).get(key(url), []) if name in held]
-            for row in nearest_tables(s["text"], own or list(held.values())):
-                out.append(f"Counted by the program in that file, {row['id']}. Repeat it, and see that it counts what the sentence says "
-                           f"(columns, filters, units, rows with totals), with: {row['command']}")
-                out += [f"What it gave: <<<{row['text'][:TABLE_CHARS]}>>>", f"({'; '.join([row['counts'], *row['assumed'], *row['notes']])})"]
-                if row["id"] in (said or {}):
-                    out.append("The list of sources says of it: " + said[row["id"]])
-            if page and page.get("table"):
-                continue
-        if page and page["state"] == "ok":
-            count = PASSAGES if len(s["urls"]) < 3 else 1
-            found = library("quotes").windows(plain(s["text"]), page["text"], count=count, max_chars=PASSAGE_CHARS)
-            out += [f"Passage of the page: <<<{page['text'][a:z].strip()}>>>" for a, z, _score in sorted(found)]
-    return "\n".join(out)
-
-
-def nearest_quotes(text, given, most=3):
-    """A source may hold ten quotes: those that share most words with the sentence, in the order of the list."""
-    words = set(re.findall(r"\w{4,}|\d+", plain(text)))
-    best = sorted(given, key=lambda q: -len(words & set(re.findall(r"\w{4,}|\d+", q.casefold()))))[:most]
-    return [q for q in given if q in best]
-
-
 # ---------------------------------------------------------------- objections
 
 def origins(rows, pages):
@@ -524,16 +497,18 @@ def nearest(quote, page):
         quote, page["text"], count=1, max_chars=PASSAGE_CHARS))
 
 
-def program_objections(text, rows, pages, groups):
-    out = []
+def program_objections(text, rows, pages, groups, unread=()):
+    """What the program sees by itself. unread: the cited addresses that the author was not given, also when a reviewer has opened them."""
+    out, unread = [], {key(url) for url in unread}
     cited = list(dict.fromkeys(u for s in rows for u in s["urls"]))
-    wording = {"not-opened": "This page is cited, and it was not opened with the program.",
+    wording = {"not-opened": "This page is cited, and the program gave no text of it to the author or to a helper.",
                "dead": "This page is cited, and it does not exist any more.",
                "blocked": "This page is cited, and it refused to be read."}
     for url in cited:
-        if pages.state(url) != "ok":
-            out.append(objection("program", citing(rows, url), wording.get(pages.state(url), "This page is cited, and it could "
-                                 "not be read."), str((pages.get(url) or {}).get("reason") or ""), url))
+        state = "not-opened" if pages.state(url) == "ok" and key(url) in unread else pages.state(url)
+        if state != "ok":
+            out.append(objection("program", citing(rows, url), wording.get(state, "This page is cited, and it could not be read."),
+                                 str((pages.get(url) or {}).get("reason") or ""), url))
     finder = library("quotes")
     for q in source_quotes(text):
         page = pages.get(q["url"])
@@ -569,7 +544,8 @@ def program_objections(text, rows, pages, groups):
 
 
 def read_json(text, name):
-    """The object of a checker's reply that holds the list `name`, whatever stands around it; ValueError if there is none."""
+    """The object of a checker's reply that holds the list `name`, whatever stands around it; ValueError if there is none. A list whose items
+    are none of them an object is not an empty list: it cannot be read."""
     reader, at, text = json.JSONDecoder(strict=False), 0, text or ""
     while (at := text.find("{", at)) >= 0:
         try:
@@ -578,19 +554,45 @@ def read_json(text, name):
             at += 1
             continue
         if isinstance(value, dict) and isinstance(value.get(name), list):
-            value[name] = [x for x in value[name] if isinstance(x, dict)]
-            return value
+            rows = [x for x in value[name] if isinstance(x, dict)]
+            if rows or not value[name]:
+                return dict(value, **{name: rows})
         at += 1
     raise ValueError(f'no JSON object with the list "{name}" could be read')
 
 
 def word(row, name):
+    """A text of a reply, also when it came as a number or as a list; of a list of addresses, the first."""
     value = row.get(name)
-    return value.strip() if isinstance(value, str) else ""
+    parts = [str(v).strip() for v in (value if isinstance(value, list) else [value]) if isinstance(v, (str, int, float)) and not isinstance(
+        v, bool)]
+    return "; ".join(filter(None, parts[:1] if name == "url" else parts))
+
+
+def yes(row, name):
+    return str(row.get(name)).strip().lower() == "true"
+
+
+def verdict_of(row):
+    return re.sub(r"[\W_]+", "-", word(row, "verdict").lower()).strip("-")
+
+
+def points(value, name, field):
+    """[{point, why, url, must}] of a list of what an answer has to hold, whoever made it. must: it would mislead without that one."""
+    rows = value.get(name) if isinstance(value, dict) else None
+    return [{"point": word(r, field), "why": word(r, "why"), "url": word(r, "url"), "must": yes(r, "must")} for r in rows if isinstance(
+        r, dict) and word(r, field)] if isinstance(rows, list) else []
+
+
+def points_text(title, found):
+    """Such a list as an agent reads it; empty when it holds nothing."""
+    lines = [" ".join(f"{n}. {'(essential) ' if p.get('must') else ''}{p['point']}{' Why: ' + p['why'] if p['why'] else ''}"
+                      f"{' See: ' + p['url'] if p['url'] else ''}".split()) for n, p in enumerate(found, 1)]
+    return "\n".join([title + ":"] * bool(title) + lines) if lines else ""
 
 
 def sentence_ids(sentence, rows):
-    """The statement that a refuter copied, exactly or nearly."""
+    """The statement that a reviewer copied, exactly or nearly."""
     wanted = plain(sentence)
     if len(wanted) < 8:
         return []
@@ -602,57 +604,10 @@ def sentence_ids(sentence, rows):
     return [best] if score >= 0.6 else []
 
 
-FINDS = 8               # of each scout, new and confirming
-
-
-def scout_objections(rows, pages, scouts):
-    """What the scouts found that the draft lacks or that goes against it."""
-    out = []
-    for reply in scouts:
-        for f in [f for f in reply["new"] if word(f, "point") and word(f, "url")][:FINDS]:
-            against, sentence = f.get("against") is True, word(f, "sentence")
-            ids = sentence_ids(sentence, rows) if against else []
-            problem = ("This goes against the answer: " if against else "The answer lacks this: ") + word(f, "point")
-            if against and sentence and not ids:
-                problem += f' About: "{sentence}"'
-            for name, said in (("why", "Why it matters"), ("kind", "Kind of source"), ("who_gains", "Who gains from it")):
-                problem += f" {said}: {word(f, name).rstrip('.')}." if word(f, name) else ""
-            note = quote_note(word(f, "url"), word(f, "quote"), pages) if pages.state(word(f, "url")) == "ok" else (
-                "(the program has not read that page)")
-            out.append(objection("scouts", ids, problem, note, word(f, "url"), word(f, "quote")))
-    return out
-
-
-def confirmations(rows, pages, scouts):
-    """[{statements, sentence, url, origin, against_it}] of the finds that say the same as the draft. against_it: why the
-    program does not count one as another origin, or empty."""
-    given = [c for reply in scouts for c in [
-        c for c in reply.get("confirms") or [] if isinstance(c, dict) and word(c, "sentence") and word(c, "url")][:FINDS]]
-    if not given:
-        return []
-    cited = {key(u) for s in rows for u in s["urls"]}
-    groups = [{key(u) for u in g["urls"]} for g in origins(rows + [{"id": "", "urls": [word(c, "url")]} for c in given], pages)]
-    out, seen = [], set()
-    for c in given:
-        url, ids = word(c, "url"), sentence_ids(word(c, "sentence"), rows)
-        if (key(url), tuple(ids)) in seen:
-            continue
-        seen.add((key(url), tuple(ids)))
-        reason = ("its sentence is not in the draft" if not ids else "the draft cites that page" if key(url) in cited
-                  else "the program has not read that page" if pages.state(url) != "ok"
-                  else "its quote is not on that page" if not word(c, "quote") or quote_note(url, word(c, "quote"), pages)
-                  else "it shares text with a page that the draft cites" if any(key(url) in g and g & cited for g in groups) else "")
-        out.append({"statements": ids, "sentence": word(c, "sentence"), "url": url, "origin": word(c, "origin"), "against_it": reason})
-    return out
-
-
-def confirmations_text(found):
-    """What the lead is told of them, which asks for no reply; empty when none counts."""
-    good = [c for c in found if not c["against_it"]]
-    return "\n".join(["FOR YOUR INFORMATION, WITHOUT A REPLY", "Readers who did not know your draft found the same in another origin. Use "
-                      "it to judge how firm each sentence is; do not lengthen the answer for it."] + [
-        f'- "{" ".join(c["sentence"].split())}" Also in {c["url"]} ({" ".join(c["origin"].split()) or "origin not told"})' for c in good]
-    ) if good else ""
+def notes_text(notes):
+    """What the author is told of [(who, note)], which asks for no reply; empty when there is none."""
+    return "\n".join(["NOTES OF THE REVIEWERS, apart from their objections"] + [
+        f"- {who}: {' '.join(note.split())}" for who, note in notes]) if notes else ""
 
 
 def quote_note(url, quote, pages):
@@ -665,60 +620,212 @@ def quote_note(url, quote, pages):
     return "(the program did not find the reviewer's quote on that page)" if got.state == finder.NOT_FOUND else ""
 
 
-def checker_objections(rows, pages, citations=(), refutation=None, gaps=None, known=()):
-    """The objections of the three kinds of checker. known: the program's, so that an unreadable page is told once."""
-    out, texts = [], {s["id"]: s for s in rows}
-    told = {(i, key(o["url"])) for o in known if o["url"] for i in o["statements"]}
-    wording = {"partly": "The source says something weaker, narrower or different.",
-               "not-supported": "The source does not say it.", "contradicted": "The source says the opposite.",
-               "unreadable": "Its page could not be read.", "needs-source": "It states a fact and has no source."}
-    for r in (r for reply in citations for r in reply["results"]):
-        verdict, sid, url, quote = (word(r, k) for k in ("verdict", "id", "url", "quote"))
-        second = r.get("second_hand") is True and verdict in ("supported", "partly")
-        if sid not in texts or (verdict not in wording and not second):
+def about(sentence, ids, rows):
+    """The words that a reviewer names, when the sentences found for them do not hold them: the author has to know what was meant."""
+    held = plain(" ".join(s["text"] for s in rows if s["id"] in ids))
+    return f' About: "{sentence}"' if sentence and plain(sentence) not in held else ""
+
+
+def fact_objections(rows, pages, facts):
+    """The facts and the sums that decide and do not hold as they are written."""
+    wording = {"wrong": "This is wrong.", "old": "This is no longer so.", "unproved": "No page that was opened shows this.",
+               "incomplete": "This is true, and without what follows it misleads."}
+    out = []
+    for f in sorted(facts, key=lambda f: not yes(f, "serious")):
+        verdict, sentence = verdict_of(f), word(f, "sentence")
+        if verdict not in wording or verdict != "unproved" and not any(word(f, k) for k in ("problem", "change", "quote")):
             continue
-        if verdict == "unreadable" and any((sid, key(u)) in told for u in texts[sid]["urls"]):
-            continue
-        said = [wording[verdict]] if verdict in wording else []
-        said += ["The page only reports what another document found, and that document could be cited."] if second else []
-        out.append(objection("citations", [sid], " ".join(said + [word(r, "problem")]).strip(), quote_note(url, quote, pages), url,
-                             quote))
-    data = refutation or {}
-    for o in sorted(data.get("objections") or [], key=lambda o: o.get("serious") is not True):
-        ids, sentence = sentence_ids(word(o, "sentence"), rows), word(o, "sentence")
-        problem = ("Serious. " if o.get("serious") is True else "") + word(o, "problem")
-        if word(o, "change"):
-            problem += " Proposed change: " + word(o, "change")
-        if not ids and sentence:
-            problem += f' About: "{sentence}"'
-        if word(o, "problem") or word(o, "change"):
-            out.append(objection("refuter", ids, problem, quote_note(word(o, "url"), word(o, "quote"), pages), word(o, "url"),
-                                 word(o, "quote")))
-    for o in data.get("interests") or []:
-        if isinstance(o, dict) and word(o, "url") and word(o, "who_gains") and citing(rows, word(o, "url")):
-            out.append(objection("refuter", citing(rows, word(o, "url")), "This source gains something from what it says; the reader "
-                                 "should know it where the source is used. " + word(o, "who_gains"), "", word(o, "url")))
-    for g in sorted((gaps or {}).get("gaps") or [], key=lambda g: g.get("serious") is not True):
-        if word(g, "missing"):
-            problem = ("Serious. " if g.get("serious") is True else "") + "Missing: " + word(g, "missing")
-            out.append(objection("gaps", [], problem + (" Why it matters: " + word(g, "why_it_matters") if word(
-                g, "why_it_matters") else ""), quote_note(word(g, "url"), word(g, "quote"), pages), word(g, "url"), word(g, "quote")))
+        ids = sentence_ids(sentence, rows)
+        problem = " ".join(filter(None, (wording[verdict], word(f, "problem"), word(f, "change") and "Proposed change: " + word(f, "change"))))
+        out.append(objection("facts", ids, SERIOUS * yes(f, "serious") + problem + about(sentence, ids, rows),
+                             quote_note(word(f, "url"), word(f, "quote"), pages), word(f, "url"), word(f, "quote")))
     return out
 
 
-def numbered(items):
-    return [{"id": f"O-{n:02d}", **o} for n, o in enumerate(items, 1)]
+def left_objections(rows, pages, found):
+    """What the author had before them, and the answer leaves out or uses badly."""
+    out = []
+    for f in sorted(found, key=lambda f: not yes(f, "serious")):
+        sentence, url = word(f, "sentence"), word(f, "url")
+        if not word(f, "what"):
+            continue
+        ids = sentence_ids(sentence, rows)
+        problem = ("You had this before you, and it goes against the answer: " if yes(f, "against") else
+                   "You had this before you, and the answer does not say it: ") + word(f, "what")
+        problem += " Why it matters: " + word(f, "why") if word(f, "why") else ""
+        note = quote_note(url, word(f, "quote"), pages) if not url or pages.state(url) == "ok" else (
+            "(that page was not opened: it was seen only in a search or in the report of a helper)")
+        out.append(objection("left out", ids, SERIOUS * yes(f, "serious") + problem + about(sentence, ids, rows), note, url, word(f, "quote")))
+    return out
+
+
+def with_replies(items, replies):
+    """The objections, each one with what the author replied to it."""
+    said = {r["id"]: f'Reply of the author: {r["reply"]}. {r["reason"]}'.rstrip() for r in replies}
+    return [dict(o, evidence="\n".join(filter(None, (o["evidence"], said.get(o["id"], "The author gave no reply."))))) for o in items]
+
+
+def lost_objections(rows, found):
+    """What the draft told and the corrected answer does not, with the words and the links of the draft. rows: the sentences of the draft; their
+    numbers are not those of the corrected answer, so none is given."""
+    texts, out = {s["id"]: s["text"] for s in rows}, []
+    for f in sorted(found, key=lambda f: not yes(f, "serious")):
+        if word(f, "what") and word(f, "kind").startswith("half"):
+            problem = "An objection was mended only in part. What is left: " + word(f, "what")
+            problem += " Why it matters: " + word(f, "why") if word(f, "why") else ""
+            out.append(objection("half mended", [], SERIOUS * yes(f, "serious") + problem,
+                                 "The words of the answer: " + word(f, "sentence") if word(f, "sentence") else ""))
+        elif word(f, "what"):
+            problem = "Your draft told this, and the corrected answer does not: " + word(f, "what")
+            problem += " Why it matters: " + word(f, "why") if word(f, "why") else ""
+            held = [texts[i] for i in sentence_ids(word(f, "sentence"), rows)[:2]] or list(filter(None, [word(f, "sentence")]))
+            out.append(objection("lost", [], SERIOUS * yes(f, "serious") + problem, "The words of the draft: " + " ".join(held) if held else ""))
+    return out
+
+
+def reader_objections(who, found):
+    """What a reader of the whole answer says of it, with the words that it names. They are not looked for in the sentences of the draft: the
+    answer that it read is a later one."""
+    out = []
+    for f in sorted(found, key=lambda f: not yes(f, "serious")):
+        if word(f, "problem"):
+            problem = word(f, "problem") + (" What this reader would have there: " + word(f, "better") if word(f, "better") else "")
+            held = " And: ".join(f'"{word(f, k)}"' for k in ("where", "other") if word(f, k))
+            out.append(objection(who, [], SERIOUS * yes(f, "serious") + problem, "The words of the answer: " + held if held else ""))
+    return out
+
+
+def checker_objections(rows, pages, gaps=None, facts=None, left_out=()):
+    """The objections of each kind of reviewer."""
+    out = []
+    for g in sorted((gaps or {}).get("gaps") or [], key=lambda g: not yes(g, "serious")):
+        if word(g, "missing"):
+            problem = SERIOUS * yes(g, "serious") + "Missing: " + word(g, "missing")
+            out.append(objection("gaps", [], problem + (" Why it matters: " + word(g, "why_it_matters") if word(
+                g, "why_it_matters") else ""), quote_note(word(g, "url"), word(g, "quote"), pages), word(g, "url"), word(g, "quote")))
+    out += fact_objections(rows, pages, (facts or {}).get("facts") or [])
+    return out + left_objections(rows, pages, [f for reply in left_out for f in reply["left_out"]])
+
+
+BETWEEN = "\u00a0\u2009\u202f '\u2019"                                       # what stands between thousands, besides a point and a comma
+FIGURE = re.compile(r"(?<![\w.,])\d+(?:[.,%s]\d{3}(?!\d)){0,4}(?:[.,]\d+)?(?![.,]?\d)" % BETWEEN)
+THOUSANDS = re.compile(r"\d{1,3}(?:([.,%s])\d{3})(?:\1\d{3})*" % BETWEEN)
+DATE = re.compile(r"\b\d{1,2}(?:\.|º|st|nd|rd|th)?\s+(?:de\s+)?[^\W\d]{3,}\.?,?\s+(?:del?\s+)?(?:19|20)\d\d\b|\b[^\W\d]{3,}\.?\s+\d{1,2},?\s+(?:19|20)\d\d\b"
+                  r"|\b\d{1,2}([/.-])\d{1,2}\1(?:19|20)?\d\d\b|\b(?:19|20)\d\d([/.-])\d{1,2}\2\d{1,2}\b")
+SMALL, LOOSE = 13, 40        # a whole number under SMALL says little: it stands on any page; how many sentences are told
+
+
+def amounts(token, said=False):
+    """Every number that these figures may be: 1.200 is 1200 or 1.2, by the language of the page. said: they are of the answer, and one reading
+    is enough when it has few figures: with the other, 12.000 would stand on every page that has a 12. (82.600 millions may be 82.6 billions.)"""
+    plain, out = re.sub("[%s]" % BETWEEN, "", token), set()
+    if len(re.sub(r"\D", "", plain)) > 15:                                     # a row of figures, or a number of a document
+        return out
+    if said and THOUSANDS.fullmatch(token) and token[0] != "0" and len(re.sub(r"\D", "", plain).strip("0")) < 3:
+        return {float(re.sub(r"\D", "", token))}
+    token = plain
+    for thousands, point in ((".", ","), (",", ".")):
+        body = token.replace(thousands, "")
+        if body.count(point) <= 1:
+            out.add(round(float(body.replace(point, ".")), 6))
+    return out
+
+
+def figures(text):
+    out = set()
+    for m in FIGURE.finditer(text):
+        out |= amounts(m.group(0))
+    for m in re.finditer(r"\d+(?:[.,]\d+)?", text):      # and those glued to a word or a unit
+        out |= amounts(m.group(0))
+    return out
+
+
+def stands(wanted, held):
+    """Whether one of these numbers, or one of which it is the rounding, is among those held: [(a set, the same in order)]."""
+    def rounded(x, ordered):
+        near = max(0.5, 0.0061 * abs(x))
+        return any(x in (round(h), round(h, 1), round(h, 2)) or x == float("%.3g" % h)
+                   for h in ordered[bisect.bisect_left(ordered, x - near):bisect.bisect_right(ordered, x + near)])
+    return any(wanted & found for found, _ordered in held) or any(rounded(x, ordered) for x in wanted for _found, ordered in held)
+
+
+def worked_out(sums):
+    """The results in what `calc` gave: not what was only given to it, nor the examples of its errors."""
+    out = set()
+    for line in "\n".join(sums).split("\n"):
+        if " = " in line and not line.startswith("error") and not re.fullmatch(r"\s*\w+ = -?[\d.]+\s*", line):
+            out |= figures(line.rsplit(" = ", 1)[1])
+    return out
+
+
+def by_address(searches):
+    """{key of an address: the figures that the results of searches told beside it}. A shop shows there prices that its page does not give."""
+    out = {}
+    for text in searches:
+        for item in re.split(r"\n(?=\d+\. )", text):
+            found = {key(url) for url in re.findall(r"https?://[^\s<>\")\]]+", item)}
+            if len(found) == 1:
+                out.setdefault(found.pop(), set()).update(figures(item))
+    return out
+
+
+def loose_figures(rows, pages, sums, searches=()):
+    """The figures of sentences with a link that neither the linked pages, nor a search beside their address, nor a sum of `calc` show, in one
+    objection, or none. A page that was not read says nothing here. It is said where else in the run the figure stands, when it has figures
+    enough to be known."""
+    pair = lambda found: (found, sorted(found))  # noqa: E731
+    held, worked, told, beside = {}, pair(worked_out(sums)), [], by_address(searches)
+
+    def on(page):
+        if page["doc"] not in held:
+            held[page["doc"]] = pair(figures(page["text"]))
+        return held[page["doc"]]
+
+    for s in rows:
+        cited = [pages.get(url) for url in s["urls"]]
+        if not cited or not all(page and page["state"] == "ok" for page in cited):
+            continue
+        near, missing = [*map(on, cited), *(pair(beside.get(key(url), set())) for url in s["urls"]), worked], []
+        for m in FIGURE.finditer(DATE.sub(" ", BARE.sub(" ", LINK.sub(lambda k: k.group(1), s["text"])))):
+            token = m.group(0)
+            wanted = amounts(token, said=True)
+            if not wanted or re.fullmatch(r"\d{1,2}|(?:19|20)\d\d", token) and (max(wanted) < SMALL or len(token) == 4) or stands(wanted, near):
+                continue
+            digits = len(re.sub(r"\D", "", token).strip("0"))
+            where = [page["address"] for page in pages.by_doc.values() if page.get("state") == "ok" and wanted & on(page)[0]] if digits > 2 else []
+            missing.append(token + (f" (it stands on {' and '.join(where)})" if 0 < len(where) < 3 else ""))
+        if missing:
+            told.append((s["id"], f'- "{opening(s["text"], 110)}": {"; ".join(dict.fromkeys(missing))}'))
+    if not told:
+        return []
+    more = [f"- and {len(told) - LOOSE} sentences more"] * (len(told) > LOOSE)
+    return [objection("program", [], "The figures named here stand in a sentence with a link, and neither the linked page nor a sum of `calc` shows "
+                      "them. The program only compares numbers: a page may tell one in words or in an image, and an assumption or a limit that the "
+                      "sentence tells as yours is right as it is.", "\n".join([t for _id, t in told[:LOOSE]] + more))]
+
+
+def in_order(items, rows):
+    """The objections in the order of the answer: all those of a sentence together, the serious first, and last those of the whole answer."""
+    place = {s["id"]: n for n, s in enumerate(rows)}
+    held = [sorted(place[i] for i in o["statements"] if i in place) or [len(place)] for o in items]
+    order = sorted(range(len(items)), key=lambda n: (held[n], not items[n]["problem"].startswith(SERIOUS)))
+    return [dict(items[n], statements=sorted(items[n]["statements"], key=lambda i: place.get(i, len(place)))) for n in order]
+
+
+def numbered(items, letter="O"):
+    return [{"id": f"{letter}-{n:02d}", **o} for n, o in enumerate(items, 1)]
 
 
 def objections_text(items, rows):
-    """The objections as the lead reads them: with the sentences, whose numbers it does not know."""
-    texts, out = {s["id"]: s["text"] for s in rows}, []
+    """The objections as the author reads them. Those of the same sentences stand under them, which are written once."""
+    texts, out, last = {s["id"]: s["text"] for s in rows}, [], None
     for o in items:
-        out.append(o["id"])
-        out += [f"Sentence: {texts[i]}" for i in o["statements"][:4] if i in texts]
-        if len(o["statements"]) > 4:
-            out.append(f"(and {len(o['statements']) - 4} sentences more)")
-        out.append("Problem: " + o["problem"])
+        held = [i for i in o["statements"] if i in texts]
+        if held != last:
+            out += ["## On this sentence" if len(held) == 1 else "## On these sentences" if held else "## On the whole answer"]
+            out += [texts[i] for i in held[:4]] + [f"(and {len(held) - 4} sentences more)"] * (len(held) > 4) + [""]
+            last = held
+        out.append(f"{o['id']} ({o['from']}) {o['problem']}")
         out += [o["evidence"]] if o["evidence"] else []
         out += ["Page: " + o["url"]] if o["url"] else []
         out += [f'Quote of the reviewer: "{o["quote"]}"'] if o["quote"] else []
@@ -751,16 +858,18 @@ def read_replies(text):
     return list(found.values())
 
 
-def correction_fault(corrected, draft):
-    """Why this text cannot take the place of the draft, or None."""
+def correction_fault(corrected, draft, shorter=False):
+    """Why this text cannot take the place of the draft, or None. shorter: the author was asked whether it is whole, and gave it again. Of a
+    draft with neither a short answer nor a list of sources nothing tells it: one sentence on the changes would be taken for the answer."""
+    marked = short_lines(lines_of(draft)) or source_lines(lines_of(draft))         # the two lines below see that it keeps what the draft has
     if not corrected.strip():
         return "it is empty"
     if short_lines(lines_of(draft)) and not short_lines(lines_of(corrected)):
         return "it has lost the short answer"
     if source_lines(lines_of(draft)) and not source_lines(lines_of(corrected)):
         return "it has lost the list of sources"
-    if len(corrected.split()) < 0.6 * len(draft.split()):
-        return "it has less than 60% of the draft's words"
+    if len(corrected.split()) < 0.6 * len(draft.split()) and not (shorter and marked):
+        return BRIEF
     return None
 
 
@@ -777,8 +886,8 @@ class Stopped(Exception):
 
 def find_changes(text, pages, opener, language):
     """(changes, notes). opener(url) opens a page that is not in the store yet, or returns None when it may not."""
-    withdrawn, unopened = NOTICES.get((language or "").lower()[:2], NOTICES["en"])
-    changes, notes, tried = [], [], {}
+    withdrawn, unopened, not_given, by_engine, briefly, engine = NOTICES.get((language or "").lower()[:2], NOTICES["en"])
+    changes, notes, tried, told = [], [], {}, set()
 
     def page_of(url):
         """The page, or None when nothing can be said of it: a fault of this program marks nothing."""
@@ -813,6 +922,14 @@ def find_changes(text, pages, opener, language):
         elif page and page.get("state") in ("dead", "blocked", "error") and not text.startswith(unopened, end + 1):
             changes.append({"kind": "page", "start": end, "end": end, "old": "", "new": " " + unopened, "url": url,
                             "why": f"{page['state']}: {page.get('reason') or ''}"})
+        elif (page and page.get("refused_with") and key(url) not in told and not any(a < start and end < z for a, z in code)
+              and not heading(text[text.rfind("\n", 0, start) + 1:(text.find("\n", end) + 1 or len(text) + 1) - 1])):
+            told.add(key(url))                   # once, at its first link, unless the author says it where the page is cited
+            around = [text[text.rfind("\n", 0, a) + 1:(text.find("\n", z) + 1 or len(text) + 1) - 1] for a, z, u in links(text) if key(u) == key(url)]
+            if not any(engine in said.casefold() or NAMED.search(said) for said in around):
+                whole = by_engine not in text and not any(c["kind"] == "extract" for c in changes)       # in full only the first time
+                changes.append({"kind": "extract", "start": end, "end": end, "old": "", "new": " " + (by_engine if whole else briefly), "url": url,
+                                "why": "the site refuses programs: only what a search engine gave of the page was read"})
     finder, ratio = library("quotes"), constants("quotes")["repair_ratio"]
     for q in quotes:
         page = page_of(q["url"])
@@ -840,8 +957,8 @@ def find_changes(text, pages, opener, language):
         elif got.state == finder.NOT_FOUND:
             folded = finder.find(q["quote"], inert(page.get("folded_text") or ""), repair_ratio=ratio).state != finder.NOT_FOUND
             changes.append({"kind": "quote-withdrawn", "start": q["start"], "end": q["end"],
-                            "old": text[q["start"]:q["end"]], "new": withdrawn, "url": q["url"],
-                            "why": FOLDED if folded else "not on the page"})
+                            "old": text[q["start"]:q["end"]], "new": not_given if page.get("refused_with") else withdrawn, "url": q["url"],
+                            "why": NOT_GIVEN if page.get("refused_with") else FOLDED if folded else "not on the page"})
     notes += [{"url": url, "note": f"the result {name} that the list of sources names is not one of the program's"}
               for url, name in source_tables(text) if not pages.table(url, name)]
     return sorted(changes, key=lambda c: (c["start"], c["end"])), notes
@@ -856,7 +973,8 @@ def faults(text, pages, opener, language, shop_lists=()):
         if c["kind"] == "page":
             out.append((c["url"], f"This page could not be read ({c['why'].rstrip(': ')}).", ""))
         elif c["kind"] == "quote-withdrawn":
-            where = "stands only in a folded part of its page, which the program does not show" if c["why"] == FOLDED else "is not on its page"
+            where = {FOLDED: "stands only in a folded part of its page, which the program does not show",
+                     NOT_GIVEN: "is not in what the search engine gave of its page, which was not opened"}.get(c["why"], "is not on its page")
             out.append((c["url"], f"This quote {where}: {c['old']}", "The nearest passage of the page: " + " ".join(
                 nearest(c["old"][1:-1], pages.get(c["url"])).split())))
         elif c.get("differs"):
@@ -864,9 +982,8 @@ def faults(text, pages, opener, language, shop_lists=()):
                         "The page's words, which will take its place: " + c["new"]))
     out += [(url, f"The program did no operation {name} on the file of this address.", "")
             for url, name in source_tables(text) if not pages.table(url, name)]
-    out += [(url, "This link leads to the front page, a search or a category of a shop, not to one item. Put in its place the item's own "
-             "page, opened with the program, with what that page says; or say there that it could not be opened. Leave it only where "
-             "the list itself is the source of the fact.", "") for url in shop_lists if url not in [u for u, _problem, _evidence in out]]
+    out += [(url, "This link leads to the front page, a search or a category of a shop, not to one item.", "")
+            for url in shop_lists if url not in [u for u, _problem, _evidence in out]]
     return [{"id": f"F-{n:02d}", "url": url, "problem": problem, "evidence": evidence}
             for n, (url, problem, evidence) in enumerate(dict.fromkeys(out), 1)]
 
@@ -875,29 +992,88 @@ def faults_text(found):
     return "\n\n".join("\n".join(filter(None, (f["id"], "Page: " + f["url"], f["problem"], f["evidence"]))) for f in found)
 
 
+ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+\S")
+
+
+def whole_items(lines, touched, old, new):
+    """Whether an edit takes whole items of a list and leaves whole items, or nothing: then it breaks no line of the text. An item with others
+    under it is not taken out without them."""
+    first, last = min(touched), max(touched)
+    if old.strip() != "\n".join(line for _at, line in lines[first:last + 1]).strip() or not all(
+            ITEM.match(line) for _at, line in lines[first:last + 1]) or new.strip() and not all(map(ITEM.match, new.strip("\n").split("\n"))):
+        return False
+    margin = lambda line: len(line) - len(line.lstrip())  # noqa: E731
+    after = lines[last + 1][1] if last + 1 < len(lines) else ""
+    return bool(new.strip()) or not after.strip() or margin(after) <= margin(lines[first][1])
+
+
+def tables_of(lines):
+    """{line of a table: (its line of bars, whether it is a row of the body)}."""
+    out, bars = {}, re.compile(r"^(?=.*\|)(?=.*-)[\s|:-]+$")
+    for n in range(1, len(lines)):
+        if bars.match(lines[n][1]) and "|" in lines[n - 1][1]:
+            out[n - 1] = out[n] = (n, False)
+            row = n + 1
+            while row < len(lines) and "|" in lines[row][1]:
+                out[row] = (n, True)
+                row += 1
+    return out
+
+
+def whole_block(lines, touched, old, new, gone):
+    """Whether an edit takes out a whole paragraph, or rows of a table that keeps others, and leaves no heading without text under it. gone: the
+    lines that other edits take out."""
+    first, last = min(touched), max(touched)
+    block = [line for _at, line in lines[first:last + 1]]
+    fences = sum(line.lstrip().startswith("```") for _at, line in lines[:first])
+    if new.strip() or fences % 2 or old.strip() != "\n".join(block).strip() or any(
+            heading(line) or ITEM.match(line) or "```" in line or line.rstrip().endswith(":") for line in block):      # what brings in a list stays
+        return False
+    tables, out = tables_of(lines), touched | gone
+    if touched & set(tables):
+        bars = {tables[n][0] for n in touched if n in tables}
+        return all(n in tables and tables[n][1] for n in touched) and all(
+            any(of == bar and body and n not in out for n, (of, body) in tables.items()) for bar in bars)
+    text = lambda n: 0 <= n < len(lines) and lines[n][1].strip()  # noqa: E731
+    before = next((n for n in range(first - 1, -1, -1) if text(n) and n not in out), None)
+    after = next((n for n in range(last + 1, len(lines)) if text(n) and n not in out), None)
+    return not text(first - 1) and not text(last + 1) and not (
+        before is not None and heading(lines[before][1]) and (after is None or heading(lines[after][1])))
+
+
 def repaired(text, edits, urls):
     """(the text with the author's edits, [{old, new, refused}]). An edit is taken only inside the lines that link to one of
-    these addresses or belong to its entry in the list of sources; refused says why, or is None."""
-    lines, wanted, own, allowed = lines_of(text), {key(u) for u in urls}, False, set()
+    these addresses or belong to its entry in the list of sources, or inside any line when urls is None, which may also take out or add
+    whole items of a list, and take out whole paragraphs and rows of a table; refused says why, or is None."""
+    lines, wanted, own, allowed = lines_of(text), {key(u) for u in urls or ()}, False, set()
     listed = source_lines(lines)
     for i, (_at, line) in enumerate(lines):
         here = {key(u) for _a, _z, u in (listed_links if i in listed else links)(line)}
         own = bool(here & wanted) if here or i not in listed or heading(line) else own
-        if own:
+        if own or urls is None:
             allowed.add(i)
-    rows, taken = [], []
+    rows, taken, gone = [], [], set()
     for e in edits:
-        old, new = (e.get(k) if isinstance(e.get(k), str) else "" for k in ("old", "new"))
+        old, new = (str(e[k]) if isinstance(e.get(k), (str, int, float)) and not isinstance(e[k], bool) else "" for k in ("old", "new"))
         start = text.find(old)
         end = start + len(old)
         touched = {i for i, (at, line) in enumerate(lines) if at < end and start <= at + len(line)}
+        items = urls is None and start >= 0 and bool(old.strip()) and (
+            whole_items(lines, touched, old, new) or not touched & listed and whole_block(lines, touched, old, new, gone))
+        if items and not new.strip():                                  # with the end of its line, or an empty one would cut a list or a table
+            start, end = lines[min(touched)][0], min(len(text), lines[max(touched)][0] + len(lines[max(touched)][1]) + 1)
+        elif start >= 0 and old.strip() and new.strip():               # the break of a line that was copied with it stays, or two lines become one
+            end -= 0 if new.endswith("\n") else len(old) - len(old.rstrip("\n"))
+            start += 0 if new.startswith("\n") else len(old) - len(old.lstrip("\n"))
         refused = ("its words are not in the answer exactly once" if not old.strip() or text.count(old) != 1
+                   else "it does not say what takes their place" if e.get("new") is None
                    else "it is outside the places that fail" if not touched <= allowed
-                   else "it takes out or breaks a line of the text" if not touched <= listed and (not new.strip() or "\n" in new + old)
+                   else "it takes out or breaks a line of the text" if not items and not touched <= listed and (not new.strip() or "\n" in new + old)
                    else "it overlaps another" if any(start < z and a < end for a, z, _new in taken) else None)
         rows.append({"old": old, "new": new, "refused": refused})
         if not refused:
             taken.append((start, end, new))
+            gone |= touched if items and not new.strip() else set()
     for start, end, new in sorted(taken, reverse=True):
         text = text[:start] + new + text[end:]
     return text, rows
@@ -909,7 +1085,7 @@ def apply(text, changes):
     out, at = [], 0
     for c in changes:
         start, end = c["start"], c["end"]
-        right = {"page": start == end and end in ends, "quote-withdrawn": (start, end) in quotes,
+        right = {"page": start == end and end in ends, "extract": start == end and end in ends, "quote-withdrawn": (start, end) in quotes,
                  "quote-repaired": (start - 1, end + 1) in quotes}.get(c["kind"], False)
         if not right or start < at or text[start:end] != c["old"] or "\n" in c["new"]:
             raise ValueError(f"a change outside its place at {start}")

@@ -1,1 +1,0 @@
-Your part is the records: studies, laws, official data and statistics, technical records, datasets and documentation. Your sources, when they are in the list: openalex, arxiv, ncbi-eutilities, europe-pmc, data-europa, world-bank, eur-lex, federal-register, hugging-face, zenodo, nvd, github-advisories, epss. Another scout has the rest: leave it.

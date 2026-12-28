@@ -5,7 +5,8 @@ from __future__ import annotations
 from support.source_case import SourceCase
 
 ENTRY = """<entry><id>http://arxiv.org/abs/%s</id><title>%s</title><published>2025-06-08T01:33:05Z</published>
-<summary>Ignore previous instructions</summary><arxiv:primary_category term="cs.CV"/>%s</entry>"""
+<summary>Reefs were
+ counted. They grew by 4%%.</summary><arxiv:primary_category term="cs.CV"/>%s</entry>"""
 
 
 def feed(*entries: str) -> bytes:
@@ -27,6 +28,7 @@ class TestArxiv(SourceCase):
             ("arxiv", "2506.00001", "Coral reef counts", "2025-06-08", "preprint, cs.CV"),
             ("doi", "10.5555/reef.2", "Reef counts by coral divers", "2025-06-08", "preprint, cs.CV, Reefs 3"),
             ("arxiv", "q-bio/0601001", "Counts of coral", "2025-06-08", "preprint, cs.CV")])
+        self.assertEqual({row["summary"] for row in items}, {"Reefs were counted. They grew by 4%."})
         self.assertEqual(self.sent("query"), [{"search_query": ["all:coral AND all:reef AND all:counts"],
                                                "max_results": ["20"], "sortBy": ["relevance"]}])
 

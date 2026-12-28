@@ -28,4 +28,4 @@ def _read(entry) -> dict | None:
     facts = ("preprint", category.get("term") if category is not None else None, entry.findtext(_ARXIV + "journal_ref"))
     return connect.item(url=address.replace("http://", "https://", 1), doi=entry.findtext(_ARXIV + "doi"),
                         title=entry.findtext(_ATOM + "title"), day=entry.findtext(_ATOM + "published"),
-                        description=", ".join(fact for fact in facts if fact))
+                        description=", ".join(fact for fact in facts if fact), abstract=entry.findtext(_ATOM + "summary"))

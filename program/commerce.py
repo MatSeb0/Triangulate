@@ -34,7 +34,7 @@ LAYER = "commerce"
 SHOP_S, SEARCHES = 4.0, 8                # seconds between two requests to a shop; searches of one shop in a run
 MORE = {"aliexpress": 20}                # the shops with another number of searches
 # Off by default, of these sources and of the others: they refused programs or gave noise. To switch one on, take its name out.
-OFF = frozenset({"amazon-uk", "amazon-us", "made-in-china", "searxng-openaire"})
+OFF = frozenset({"amazon-uk", "amazon-us", "made-in-china", "searxng-openaire", "tavily"})
 PAGE_BYTES, CARD_CHARS = 5_000_000, 40_000
 NO_LIST = "no-list"
 
@@ -366,7 +366,7 @@ def _countries(names: dict, text: str) -> list[tuple[int, int, str]]:
 
 
 def _comtrade(ask, query: str, n: int):
-    """One product and one year between a country and another, or the world: "HS 9405 Australia imports from China 2024". The words
+    """One product and one year between a country and another, or the world: "HS 0901 Germany imports from Brazil 2024". The words
     "from" and "to" before a country say which one sells and which one buys, whatever their order."""
     base = "https://comtradeapi.un.org/"
     rows = _once(ask, "un-comtrade", base + "files/v1/app/reference/Reporters.json", "json")["results"]
@@ -429,7 +429,7 @@ def _sources() -> list[connect.Source]:
         _source("recalls-us", ["www.saferproducts.gov"], 20, 1.0, _recalls_us, None,
                 "recalls of products in the United States (CPSC), with units sold, origin and injuries; one or two words of the title"),
         _source("un-comtrade", ["comtradeapi.un.org"], 20, 5.0, _comtrade, lambda query: _HS.search(query) is not None,
-                "official trade between countries, by customs code: write 'HS 9405 Australia imports from China 2024'"),
+                "official trade between countries, by customs code: write 'HS 0901 Germany imports from Brazil 2024'"),
     ]
     return found
 

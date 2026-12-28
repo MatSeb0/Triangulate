@@ -25,6 +25,7 @@
     }
   },
   "calls": {
+    "crossref": 100,
     "doi-org": 800,
     "openalex": 400,
     "wayback": 400

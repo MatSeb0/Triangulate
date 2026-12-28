@@ -22,8 +22,17 @@ class TestEuropePmc(SourceCase):
             ("https://europepmc.org/article/PPR/PPR3", "https://europepmc.org/article/PPR/PPR3", "Counts of coral",
              "2026-11-19", "preprint")])
 
+    def test_the_end_of_the_abstract_without_its_marks(self):
+        said = "<h4>Aim: </h4> To count &amp; weigh. " + "Many words of the method. " * 30 + "<h4>Results: </h4>The reef grew by 4%."
+        self.answer("search", {"resultList": {"result": [dict(row("PPR2", "Coral reef counts"), abstractText=said), dict(row("PPR3", "Counts of coral reef"), abstractText=7)]}})
+        first, second = [one["summary"] for one in self.ask("coral reef counts").items]
+        self.assertTrue(first.startswith("... ") and first.endswith("Results: The reef grew by 4%."), first)
+        self.assertLessEqual(len(first), 330)
+        self.assertNotIn("<", first)
+        self.assertIsNone(second)
+
     def test_only_preprints_are_asked_for(self):
         self.answer("search", {"resultList": {"result": []}})
         self.ask("coral OR x-ray")
         self.assertEqual(self.sent("search")[0], {"query": ['TITLE_ABS:"coral" AND TITLE_ABS:"x-ray" AND SRC:PPR'],
-                                                  "format": ["json"], "resultType": ["lite"], "pageSize": ["20"]})
+                                                  "format": ["json"], "resultType": ["core"], "pageSize": ["20"]})

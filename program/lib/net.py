@@ -15,6 +15,7 @@ import codecs
 import email.utils
 import http.client
 import io
+import json
 import ipaddress
 import math
 import re
@@ -49,8 +50,9 @@ LOCAL_HOST = "127.0.0.1"
 LOCAL_PATH = "/search"
 LOCAL_HEALTH = "/healthz"
 KEY_PLACEMENTS = ("query", "header")
-KEY_PREFIXES = ("", "Bearer ")
+KEY_PREFIXES = ("", "Bearer ", "Token ")
 
+MAX_POST_BYTES = 20_000
 # Caps on what a server may send back.
 MAX_ADDRESSES = 64
 MAX_HEADERS = 100
@@ -353,6 +355,21 @@ class Client:
         return self._request(url, purpose=purpose, api=api, accept=accept or "*/*", cap=max_bytes, key=key,
                              deadline=deadline)
 
+    def post(self, url: str, data: dict, *, purpose: str, api: str, accept: str, max_bytes: int, key: KeyRef | None = None,
+             named: tuple[str, str] | None = None) -> Result:
+        """POST an object as JSON to a service of the registry, for one that takes its queries in no other way. The rules are those of
+        get(), and a redirect is never followed: what was asked is not handed to another address. named is one more header, for a service
+        that asks the program to say its name in it."""
+        if _CODE.match(purpose) is None or _CODE.match(api) is None or _OUT_VALUE.match(accept) is None:
+            raise ValueError("malformed request")
+        if key is not None and (key.placement != "header" or key.env_name not in codes.SECRETS or key.prefix not in KEY_PREFIXES):
+            raise ValueError("malformed key reference")
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        if len(body) > MAX_POST_BYTES:
+            raise ValueError("a body too long")
+        extra = [("Content-Type", "application/json"), ("Content-Length", str(len(body))), *([named] if named else [])]
+        return self._request(url, purpose=purpose, api=api, accept=accept, cap=max_bytes, key=key, deadline=None, sent=(body, extra))
+
     def local_search(self, params: dict[str, str], *, api: str, max_bytes: int) -> Result:
         """GET /search of the local search service, with these parameters. The caller gives no address: a
         page or an agent cannot choose one, and get() refuses this one like any private address. The screen
@@ -414,7 +431,7 @@ class Client:
     # ------------------------------------------------------------ one request and its hops
 
     def _request(self, url: object, *, purpose: str, api: str | None, accept: str, cap: int,
-                 key: KeyRef | None, deadline: float | None) -> Result:
+                 key: KeyRef | None, deadline: float | None, sent: tuple[bytes, list] | None = None) -> Result:
         started = self.env.monotonic()
         trace = _Trace(self, purpose, api, started)
         current, refusal = _check_url(url)
@@ -422,7 +439,7 @@ class Client:
             trace.log(0, None, "", None, refusal, 0, started)
             return trace.result(refusal, "")
         trace.url = current
-        limit = max(0, min(int(self.policy.max_redirects), MAX_REDIRECTS))
+        limit = 0 if sent else max(0, min(int(self.policy.max_redirects), MAX_REDIRECTS))
         secrets: list[str] = []
         hop = 0
         while True:
@@ -435,7 +452,7 @@ class Client:
             trace.hops.append(current)
             if refusal is None:
                 refusal, raw = self._exchange(current, scheme, host_name, port, target, hop, accept, cap, key,
-                                              deadline, secrets)
+                                              deadline, secrets, sent)
             if refusal is not None:
                 trace.log(hop, host_name, current, None, refusal, 0, hop_started)
                 return trace.result(refusal)
@@ -549,7 +566,7 @@ class Client:
 
     def _exchange(self, url: str, scheme: str, host_name: str, port: int, target: str, hop: int, accept: str,
                   cap: int, key: KeyRef | None, deadline: float | None,
-                  secrets: list[str]) -> tuple[str | None, RawResponse | None]:
+                  secrets: list[str], sent: tuple[bytes, list] | None = None) -> tuple[str | None, RawResponse | None]:
         """Resolve, check every address, keep the host interval and send to a checked address."""
         transport = _transport()
         if urls.is_ip_literal(host_name):
@@ -579,6 +596,12 @@ class Client:
         if not self._wait_turn(host_name, deadline):
             return "timeout", None
         headers, query = self._headers(scheme, host_name, port, hop, accept, key, secrets)
+        posted = {}
+        if sent is not None:
+            posted = {"body": sent[0]}
+            headers += sent[1]
+            if any(_TOKEN.match(name) is None or _OUT_VALUE.match(value) is None for name, value in sent[1]):
+                raise ValueError("an unsafe request header")
         if query:
             target = target + ("&" if "?" in target else "?") + query
         if _TARGET.match(target) is None:
@@ -593,7 +616,7 @@ class Client:
                 timeout = min(timeout, left)
             try:
                 raw = transport.send(scheme=scheme, host=host_name, ip=ip, port=port, target=target,
-                                     headers=list(headers), timeout=timeout, max_bytes=cap)
+                                     headers=list(headers), timeout=timeout, max_bytes=cap, **posted)
             except TransportError as error:
                 failure = error.kind
                 if error.kind == "connect" and index + 1 < len(addresses):
@@ -725,14 +748,17 @@ def decode(result: Result) -> str:
 
 class SocketTransport:
     """The production transport: one resolution, then a socket to the given address, TLS verified
-    against the host name, one GET written by http.client, the body read up to the cap. No proxy, no
-    cookie, no credentials file, no redirect, no retry."""
+    against the host name, one GET, or one POST, written by http.client, the body read up to the cap. No proxy, no
+    cookie, no credentials file, no redirect, no retry but of a name that was not resolved in time."""
 
     def resolve(self, host: str) -> list[str]:
-        try:
-            infos = socket.getaddrinfo(host, None, 0, socket.SOCK_STREAM)
-        except (OSError, UnicodeError, ValueError):
-            raise TransportError("dns") from None
+        for last in (False, True):           # with some fifty sources at once the resolver may give no answer in time: nothing was sent yet
+            try:
+                infos = socket.getaddrinfo(host, None, 0, socket.SOCK_STREAM)
+                break
+            except (OSError, UnicodeError, ValueError) as error:
+                if last or getattr(error, "errno", None) != socket.EAI_AGAIN:
+                    raise TransportError("dns") from None
         found: list[str] = []
         for info in infos:
             address = info[4][0] if len(info) > 4 and info[4] else None
@@ -743,7 +769,7 @@ class SocketTransport:
         return found
 
     def send(self, *, scheme: str, host: str, ip: str, port: int, target: str,
-             headers: list[tuple[str, str]], timeout: float, max_bytes: int) -> RawResponse:
+             headers: list[tuple[str, str]], timeout: float, max_bytes: int, body: bytes | None = None) -> RawResponse:
         ends = time.monotonic() + timeout
         family = socket.AF_INET6 if ":" in ip else socket.AF_INET
         sock = socket.socket(family, socket.SOCK_STREAM)
@@ -773,10 +799,10 @@ class SocketTransport:
             # limit, so a server that answers one byte at a time cannot hold the request.
             connection.sock = _TimedSocket(sock, ends)
             try:
-                connection.putrequest("GET", target, skip_host=True, skip_accept_encoding=True)
+                connection.putrequest("GET" if body is None else "POST", target, skip_host=True, skip_accept_encoding=True)
                 for name, value in headers:
                     connection.putheader(name, value)
-                connection.endheaders()
+                connection.endheaders(body)
                 response = connection.getresponse()
                 chunks: list[bytes] = []
                 total = 0
@@ -793,8 +819,7 @@ class SocketTransport:
                     if total > max_bytes:
                         truncated = True
                         break
-                body = b"".join(chunks)[:max_bytes]
-                return RawResponse(response.status, list(response.getheaders()), body, truncated)
+                return RawResponse(response.status, list(response.getheaders()), b"".join(chunks)[:max_bytes], truncated)
             except socket.timeout:
                 raise TransportError("timeout") from None
             except (http.client.HTTPException, OSError, ValueError):
