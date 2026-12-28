@@ -53,7 +53,8 @@ METHOD = 5               # another number when the steps change, or what a file 
 # session: (effort, tools). Those of the readers have a number: reader-<n>.
 AGENTS = {"lead": ("high", "WebSearch,Bash,Agent"), "gaps": ("medium", "WebSearch,Bash"),
           "facts": ("high", "WebSearch,Bash"),
-          "reader": ("high", "")}              # it has before it all that it needs, and replies in one turn
+          "reader": ("high", ""),              # it has before it all that it needs, and replies in one turn
+          "service": ("low", "")}              # one word, to know whether the service of Claude answers
 # The kinds of place where the author has the search shared out: {helper of guard.PLACES: what the author is told of it}
 PLACES = {"shops": "Searches shops and suppliers: what can be bought, at what final price and on what terms",
           "people": "Searches where people tell what happened to them: forums, networks, reviews, code and its issues",
@@ -75,8 +76,16 @@ SEARCHES = "2000"
 RUN_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-z]{4}$")
 LIMIT_RE = re.compile(r"(hit your [\w\s-]*limit|usage limit|limit reached|rate[- ]limit)[^\n]{0,120}", re.I)
 # What lasts until the person logs in or pays: tried again it fails at every step, so the run stops, and the same command goes on.
-ACCOUNT_RE = re.compile(r"credit balance is too low|out of (?:extra usage|usage credits)|please run /login|not logged in|login expired|"
+ACCOUNT_RE = re.compile(r"credit balance (?:is )?too low|invalid api key|out of (?:extra usage|usage credits)|please run /login|not logged in|login expired|"
                         r"failed to authenticate|oauth token (?:has expired|revoked)", re.I)
+# What Claude Code 2.1 says when the service of Claude is down, breaks off or cannot be reached, as without internet. It has tried for some
+# minutes by itself before it says so.
+DOWN_RE = re.compile(r"API Error:? ?\(?(?:5\d\d\b|connection|request timed out|overloaded)|unable to connect to API|can.t reach the API|repeated 529|"
+                     r"\boverloaded_error\b|experiencing high load|connection refused|connection lost|no internet route|"
+                     r"couldn.t connect through your proxy|server error mid-response|response (?:stalled|stopped arriving|stream was malformed)|"
+                     r"part of the response never arrived|computer went to sleep", re.I)
+LASTS = 86400                                  # seconds since a turn first stopped the run: what goes on failing may be a fault of its own
+SERVICE = "This only asks whether the service of Claude answers. Reply with one word: yes"
 LOST_RE = re.compile(r"no conversation found|session\b[^\n]{0,80}\b(?:not found|does not exist|already in use)", re.I)
 # USD for a million tokens: input, output, cache read, cache written for 5 minutes and for 1 hour (list prices, 2026-12).
 PRICES = {"claude-opus-5-6": (4.0, 20.0, 0.2, 5.0, 8.0), "claude-sonnet-5-6": (2.0, 10.0, 0.1, 2.5, 4.0),
@@ -163,7 +172,7 @@ def settings():
 
 def outcome(stream, errors, returncode=None, timed_out=False):
     """What the saved events of one call say: status, text, cost, models. Also read after a kill."""
-    result, usage, reached, helpers, failed = None, {}, False, [], set()
+    result, usage, reached, helpers, failed, trying = None, {}, False, [], set(), False
     for line in load_lines(stream):
         try:
             ev = json.loads(line)
@@ -174,6 +183,11 @@ def outcome(stream, errors, returncode=None, timed_out=False):
         if ev.get("type") == "result":
             result = ev
         msg = ev.get("message")
+        if ev.get("subtype") == "api_retry":                     # the service did not answer; a limit of requests (429) is another thing
+            code = ev.get("error_status")
+            trying = not isinstance(code, (int, float)) or not code or code >= 500
+        elif ev.get("type") == "assistant" and isinstance(msg, dict) and msg.get("model") != "<synthetic>":
+            trying = False                                       # it answered after all
         if ev.get("type") == "assistant" and isinstance(msg, dict) and msg.get("model") != "<synthetic>":
             reached = True
             blocks = msg.get("content")
@@ -202,7 +216,8 @@ def outcome(stream, errors, returncode=None, timed_out=False):
         if rates:
             models[model] = models.get(model, 0.0) + sum(n * r for n, r in zip(tokens(rows), rates)) / 1e6
     cost = (result or {}).get("total_cost_usd")
-    return {"status": status, "text": text, "message": said[-600:], "reached": reached, "helpers": len(helpers), "places": {p: helpers.count(p) for p in PLACES if p in helpers},
+    return {"status": status, "text": text, "message": said[-600:], "reached": reached,
+            "down": status in ("error", "timeout") and bool(trying or DOWN_RE.search(text or said)), "helpers": len(helpers), "places": {p: helpers.count(p) for p in PLACES if p in helpers},
             "returncode": returncode, "cut": timed_out, "cost_usd": cost if isinstance(cost, (int, float)) else None,
             "counted_usd": round(sum(models.values()), 4), "turns": (result or {}).get("num_turns"),
             "models": (result or {}).get("modelUsage") or {m: {"costUSD": round(v, 4)} for m, v in models.items()}}
@@ -231,6 +246,7 @@ class Run:
     def __init__(self, folder, project, language):
         self.folder, self.project = folder, project
         self.lock, self.out_lock, self.slots = threading.RLock(), threading.Lock(), threading.Semaphore(SESSIONS)
+        self.asking, self.silent = threading.Lock(), None            # one question to the service at a time, and when it last gave no answer
         self.procs, self.stopping, self.mine = set(), False, []      # mine: the calls of this process
         self.began = time.time()
         if self.has("state.json"):
@@ -480,19 +496,19 @@ class Run:
             self.state["sessions"].setdefault(session, {"id": None, "model": MODEL, "effort": AGENTS[session.split("-")[0]][0]})
         self.settle(turn)
         saved = f"replies/{turn}.txt"
-        failures = 0
+        failures, extra, sound = 0, 0, None
         while not self.has(saved):
             if data["status"] == "failed":
                 return None
             card = self.state["sessions"][session]
             calls = self.calls_of(turn)
-            here = [c for c in calls if c["session_id"] == card["id"] and c.get("reached")]
+            here = [c for c in (data["calls"] if data.get("stops") else calls) if c["session_id"] == card["id"] and c.get("reached")]
             spent = self.spent(turn)
             over = spent >= 0.98 * limit and any(c.get("reached") for c in calls)
             if over and any(c.get("closing") and c["status"] not in ("usage-limit", "stopped") for c in calls) and not must:
-                return self.fail(data, "its time was over")
+                return self.fail(turn, "its time was over")
             if total is not None and spent >= 0.98 * total:
-                return self.fail(data, "its time was over")
+                return self.fail(turn, "its time was over")
             if here:
                 text, resume = TIME_OVER if over else INTERRUPTED, True
             elif card["id"] and card.get("used"):
@@ -519,14 +535,24 @@ class Run:
             if status == "timeout" and row["reached"] and not over:
                 continue                 # asked now for what it has
             failures += 1
-            if resume and (LOST_RE.search(row.get("message") or "") or failures == TRIES - 1 and not row["reached"]):
+            # In an outage the session is as it was, with all that it read. When the service answers others, the outage may have just ended: the
+            # same session is tried once more, and only if it fails again a new one takes its place.
+            more = failures >= TRIES and row["down"] and (
+                extra == 1 and resume and not row["reached"] or not extra and (self.lasts(data) or not self.has("draft.md")) and self.answers())
+            if resume and (LOST_RE.search(row.get("message") or "") or failures == TRIES - 1 and not row["reached"] and not row["down"] or more and extra):
                 self.problem(f"the session of {session} could not be resumed; a new one was opened")
                 with self.lock:
+                    sound = {"id": card["id"], "used": card.get("used")} if more else None
                     card.update(id=None, used=False)
-            if failures >= TRIES:
+            extra += bool(more)
+            if failures >= TRIES and not more:
+                if sound and row["down"] and not row["reached"]:       # the new one fails as well: it was not the session
+                    with self.lock:
+                        card.update(sound)
+                        self.save_state()
                 if must:
                     raise Stop("error", f"{turn}: {row.get('message') or status}")
-                return self.fail(data, row.get("message") or status)
+                return self.fail(turn, row.get("message") or status, alone=bool(extra) or None)
             time.sleep(PAUSE)
         with self.lock:
             data["status"] = "done"
@@ -534,10 +560,47 @@ class Run:
             self.save_state()
         return self.read(saved)
 
-    def fail(self, data, reason):
+    def fail(self, turn, reason, alone=None):
+        """The run goes on without this turn. But after the draft, when it is the service of Claude that is down, the run stops: without its
+        reviewers or its correction the answer would be less than what is paid for, and the same command asks for them later. alone: whether
+        it was seen that the service answers others and this turn goes on failing; None when it was not looked at."""
+        data = self.state["turns"][turn]
+        rows = self.calls_of(turn) or [{}]
+        down = rows[-1].get("down") or rows[-1].get("status") == "error" and any(c.get("down") for c in rows)       # it may end with other words
+        stop = down and (self.has("draft.md") or turn == "lead-again") and (
+            turn in ("correction", "correction-again") or not (self.lasts(data) and (self.answers() if alone is None else alone)))
         with self.lock:
+            if stop:
+                data.update(stops=data.get("stops", 0) + 1, since=len(data["calls"]))
+                data.setdefault("down", now())
+                self.save_state()
+                raise Stop("outage", f"{turn}: {(rows[-1].get('message') or reason)[-300:]}")
             data.update(status="failed", reason=reason[-400:])
             self.save_state()
+
+    def lasts(self, data):
+        """Whether a turn has stopped the run three times, the first one a day ago or more."""
+        return data.get("stops", 0) >= 3 and now() >= (datetime.strptime(data["down"], "%Y-%m-%dT%H:%M:%SZ") + timedelta(seconds=LASTS)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+
+    def answers(self):
+        """Whether the service of Claude answers a word to a session of its own. A "no" serves for a minute: the reviewers fail together."""
+        with self.asking:
+            if self.silent and time.monotonic() - self.silent < 60:
+                return False
+            with self.lock:
+                self.state["turns"].setdefault("service", {"session": "service", "status": "done", "calls": []})
+                self.state["sessions"]["service"] = {"id": str(uuid.uuid4()), "model": MODEL, "effort": AGENTS["service"][0]}
+            self.settle("service")
+            row = self.call("service", "service", SERVICE, False, LIMITS["close"])
+            if row["status"] in ("usage-limit", "stopped"):
+                raise Stop(row["status"], row.get("message") or row["status"])
+            self.silent = None if row["status"] == "ok" else time.monotonic()
+            return row["status"] == "ok"
+
+    def stands(self):
+        """The file with the last text of an answer that is not finished."""
+        return next((self.path(name) for name in ("repaired.md", "amended.md", "corrected.md", "draft.md") if self.has(name)), None)
 
     def ask_json(self, step, turn, session, prompt, fresh, name, valid, total=None, least=None):
         """The JSON of a checker, asked once more when it cannot be read; None when it is recorded as not done. total: see ask;
@@ -989,8 +1052,11 @@ class Run:
         """What failed, as in an outage, is asked again by the next `go` while it is still of use: the first turns, until the author has begun
         its research, and the reviewers of each look, until its objections are put together."""
         turns = self.state["turns"]
-        if "lead" in turns:
-            self.settle("lead")                                      # killed in the middle of it, the author had begun
+        for turn in {"lead", "service"} & set(turns):
+            self.settle(turn)                                        # killed in the middle of it, the author had begun
+        for data in turns.values():
+            if data["status"] == "open" and data.get("stops") and data["calls"] and data["calls"][-1].get("down"):
+                data["since"] = len(data["calls"])                   # killed in an outage: its time begins anew, as if the run had stopped
         begun = self.has("draft.md") or any(c.get("reached") for c in turns.get("lead", {}).get("calls", []))
         with self.lock:
             for turn, data in turns.items():
@@ -1378,8 +1444,10 @@ def work_of(run, work, done):
     try:
         return finish(run, done(work()))
     except Stop as err:
-        kind = "usage limit or account" if err.kind == "usage-limit" else err.kind
-        return finish(run, f"{kind}: {err}\nWhat is finished is saved; the same command goes on.", err.kind)
+        kind = {"usage-limit": "usage limit or account", "outage": "the service of Claude does not answer, or there is no connection with it"}.get(err.kind, err.kind)
+        where = f"\nThe answer is not finished: it stands, without the steps that are left, in {run.stands()}" if err.kind == "outage" and run.stands() else ""
+        return finish(run, f"{kind}: {err}{where}\nWhat is finished is saved; the same command goes on"
+                      + (", once it answers again." if err.kind == "outage" else "."), err.kind)
     except Exception as err:  # noqa: BLE001 - the stream must end with its result
         run.problem(f"{type(err).__name__}: {err}")
         return finish(run, f"error: {type(err).__name__}: {err}", "error")

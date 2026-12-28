@@ -1061,6 +1061,195 @@ class Sides(Case):
         self.whole()
         self.assertEqual((self.json("run-report.json")["not_done"], self.answered()), ({}, ALL))
 
+    def test_an_outage_after_the_draft_stops_and_the_next_go_does_all(self):
+        """The service is down: to go on would leave the person with less than what they pay for."""
+        for name, fault in (("facts", "outage"), ("correction", "outage"), ("correction", "outage-early"), ("replies", "outage"), ("person", "outage-early"),
+                            ("amend", "outage"), ("repair", "outage-early")):
+            with self.subTest(at=name, fault=fault):
+                self.setUp()
+                plan = [{"at": "correction", "do": "no-replies"}] * (name == "replies") + [{"at": name, "do": fault, "times": 3}]
+                code, events = self.go(plan)
+                self.assertEqual((code, events[-1]["stopped_by"]), (3, "outage"))
+                self.assertIn("the same command goes on", events[-1]["result"])
+                self.assertFalse(os.path.exists(os.path.join(self.folder(), "report.md")))
+                self.finished(*self.go(plan))
+                self.whole()
+                report = self.json("run-report.json")
+                self.assertEqual((report["not_done"], report["problems"]), ({}, []))
+                if name in AUTHOR:                   # the author still remembers its research
+                    self.assertEqual(len({c["session"] for c in self.calls() if c["part"] in AUTHOR}), 1)
+
+    def test_an_outage_tells_where_the_answer_stands(self):
+        for name, file in (("facts", "draft.md"), ("amend", "corrected.md"), ("repair", "amended.md")):
+            with self.subTest(at=name):
+                self.setUp()
+                said = self.go([{"at": name, "do": "outage", "times": 3}])[1][-1]["result"]
+                self.assertIn(os.path.join(self.folder(), file), said)
+
+    def test_a_call_that_was_still_trying_when_its_time_was_over_is_an_outage(self):
+        plan = [{"at": "facts", "do": "retrying", "times": 2}]
+        code, events = self.go(plan, limits={"checker": 2, "again": 2})
+        self.assertEqual((code, events[-1]["stopped_by"]), (3, "outage"))
+        self.finished(*self.go(plan))
+        self.assertEqual(self.json("run-report.json")["not_done"], {})
+
+    def test_a_correction_cut_by_an_outage_goes_on_where_it_was(self):
+        """It had begun: it is told to go on, and not asked for the whole of it again. Its time begins anew."""
+        plan = [{"at": "correction", "do": "outage", "times": 3}]
+        self.go(plan)
+        self.finished(*self.go(plan))
+        asked = [c["prompt"] for c in self.calls() if c["part"] == "correction"]
+        self.assertEqual([p == research.INTERRUPTED for p in asked], [False, True, True, True])
+
+    def stopped_before(self, names, plan, stops=3, first="2026-01-01T00:00:00Z"):
+        """One go in an outage, and its record as if these turns had stopped the run so many times since that day."""
+        self.setUp()
+        self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "outage")
+        state = self.json("state.json")
+        for name in names:
+            self.assertEqual(state["turns"][name]["stops"], 1)
+            state["turns"][name].update(stops=stops, down=first)
+        research.save(os.path.join(self.folder(), "state.json"), json.dumps(state))
+
+    def test_an_outage_that_lasts_loses_nothing(self):
+        """A day later the service is still down: nobody is left out, and when it is back all is done."""
+        three = ["facts", "gaps-2", "left-out-1"]
+        plan = [{"at": name, "do": "outage", "times": 6} for name in ("facts", "gaps-2", "left-out")] + [{"at": "service", "do": "outage", "times": 3}]
+        self.stopped_before(three, plan)
+        self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "outage")
+        self.finished(*self.go(plan))
+        self.assertEqual((self.json("run-report.json")["not_done"], self.answered()), ({}, ALL))
+
+    def test_a_step_that_alone_goes_on_failing_is_left_but_never_the_correction(self):
+        """The service answers others: a fault that only this step has would keep the answer from ever being finished."""
+        for name, stops, first, left in (("facts", 3, "2026-01-01T00:00:00Z", True), ("facts", 1, "2026-01-01T00:00:00Z", False),
+                                         ("facts", 3, research.now(), False), ("correction", 3, "2026-01-01T00:00:00Z", False)):
+            with self.subTest(at=name, stops=stops, first=first):
+                plan = [{"at": name, "do": "outage", "times": 99}]
+                self.stopped_before([name], plan, stops, first)
+                code, events = self.go(plan)
+                if left:
+                    self.finished(code, events)
+                    self.assertEqual(set(self.json("run-report.json")["not_done"]), {name})
+                else:
+                    self.assertEqual((code, events[-1]["stopped_by"]), (3, "outage"))
+                    kept = self.json("state.json")["turns"][name]
+                    self.assertEqual((kept["stops"], kept["down"]), (stops + 1, first))
+
+    def test_the_session_of_the_author_is_left_only_when_the_service_answers_others(self):
+        for answers, times, sessions in ((True, 7, 2), (True, 6, 1), (False, 6, 1)):          # broken, the outage just ended, it goes on
+            with self.subTest(answers=answers, times=times):
+                plan = [{"at": "correction", "do": "outage-early", "times": times}] + [{"at": "service", "do": "outage", "times": 9}] * (not answers)
+                self.stopped_before(["correction"], plan)
+                if not answers:
+                    self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "outage")
+                self.finished(*self.go(plan))
+                self.whole()
+                self.assertEqual(len({c["session"] for c in self.calls() if c["part"] in AUTHOR}), sessions)
+
+    def test_an_outage_before_the_draft_keeps_what_the_author_read(self):
+        for answers, times, sessions in ((False, 3, 1), (True, 3, 1), (True, 4, 2)):            # it goes on, it just ended, only this session is broken
+            with self.subTest(answers=answers, times=times):
+                self.setUp()
+                plan = [{"at": "lead", "do": "limit"}, {"at": "lead", "do": "outage-early", "times": times}] + [
+                    {"at": "service", "do": "outage", "times": 9}] * (not answers)
+                self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "usage-limit")
+                if not answers:
+                    self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "error")
+                self.finished(*self.go(plan))
+                self.whole()
+                self.assertEqual(len({c["session"] for c in self.calls() if c["part"] == "lead"}), sessions)
+
+    def test_a_new_session_that_fails_too_gives_its_place_back(self):
+        """Then it was the service, which answered one word and no more: the author goes on with all that it had read."""
+        plan = [{"at": "lead", "do": "limit"}, {"at": "lead", "do": "outage-early", "times": 5}]
+        self.go(plan)
+        self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "error")
+        self.finished(*self.go(plan))
+        self.whole()
+        used = [c["session"] for c in self.calls() if c["part"] == "lead"]
+        self.assertEqual((len(set(used)), used[-1]), (2, used[0]))
+
+    def test_an_outage_of_the_first_list_does_not_stop_the_run(self):
+        self.finished(*self.go([{"at": "gaps-1", "do": "outage", "times": 9}]))
+        self.assertIn("gaps-1", self.json("run-report.json")["not_done"])
+
+    def test_a_step_is_not_left_when_the_outage_has_just_ended(self):
+        plan = [{"at": "facts", "do": "outage", "times": 6}]
+        self.stopped_before(["facts"], plan)
+        self.finished(*self.go(plan))
+        self.assertEqual(self.json("run-report.json")["not_done"], {})
+
+    def test_the_reviewers_that_fail_together_ask_once_whether_the_service_answers(self):
+        plan = [{"at": name, "do": "outage", "times": 99} for name in ("facts", "gaps-2", "left-out", "service")]
+        self.stopped_before(["facts", "gaps-2", "left-out-1"], plan)
+        self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "outage")
+        self.assertEqual(sum(c["part"] == "service" for c in self.calls()), 1)
+
+    def test_what_stops_the_question_to_the_service_is_told_by_its_name(self):
+        plan = [{"at": "facts", "do": "outage", "times": 6}, {"at": "service", "do": "limit"}]
+        self.stopped_before(["facts"], plan)
+        self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "usage-limit")
+        self.assertEqual(self.json("state.json")["turns"]["facts"]["stops"], 3)
+        self.finished(*self.go(plan))
+        self.assertEqual(self.json("run-report.json")["not_done"], {})
+
+    def test_a_kill_during_the_question_to_the_service(self):
+        plan = [{"at": "repair", "do": "outage", "times": 6}, {"at": "service", "do": "kill-parent"}]
+        self.stopped_before(["repair"], plan)
+        self.assertEqual(self.go(plan)[0], -signal.SIGKILL)
+        state = self.json("state.json")
+        for call in state["turns"]["repair"]["calls"]:
+            call["seconds"] = 9999.0                      # its time was spent in the outage
+        research.save(os.path.join(self.folder(), "state.json"), json.dumps(state))
+        self.finished(*self.go(plan))
+        report = self.json("run-report.json")
+        self.assertEqual((report["not_done"], [c["status"] for c in report["calls"] if c["turn"] == "service"]), ({}, ["interrupted"]))
+
+    def test_an_outage_when_the_author_had_not_given_the_answer_yet(self):
+        """What it says while its helpers work is not taken for the draft."""
+        for plan in ([{"at": "lead", "do": "outage-early", "times": 3}, {"at": "service", "do": "outage"}],
+                     [{"at": "lead", "do": "outage", "times": 4}]):                 # the service answers one word and no more
+            with self.subTest(plan=plan):
+                self.setUp()
+                plan = [{"at": "lead", "do": "no-source"}] + plan
+                said = self.go(plan)[1][-1]
+                self.assertEqual(said["stopped_by"], "outage")
+                self.assertNotIn("None", said["result"])
+                self.finished(*self.go(plan))
+                self.whole()
+
+    def test_an_outage_that_ends_with_other_words(self):
+        plan = [{"at": "correction", "do": "dns", "times": 2}, {"at": "correction", "do": "error"}]
+        self.assertEqual(self.go(plan)[1][-1]["stopped_by"], "outage")
+        self.finished(*self.go(plan))
+        self.assertEqual(self.json("run-report.json")["not_done"], {})
+
+    def test_an_outage_when_the_correction_is_asked_for_again(self):
+        plan = [{"at": "correction", "do": "short"}, {"at": "correction", "do": "dns", "times": 3}]
+        said = self.go(plan)[1][-1]
+        self.assertEqual(said["stopped_by"], "outage")
+        self.assertIn("the service of Claude does not answer", said["result"])
+        self.finished(*self.go(plan))
+        self.assertEqual(self.json("run-report.json")["not_done"], {})
+
+    def test_a_call_cut_for_another_cause_is_no_outage(self):
+        for fault in ("retrying-429", "retried"):
+            with self.subTest(fault):
+                self.setUp()
+                self.finished(*self.go([{"at": "facts", "do": fault, "times": 9}], limits={"checker": 2, "again": 2}))
+                self.assertEqual(set(self.json("run-report.json")["not_done"]), {"facts"})
+
+    def test_the_time_of_a_turn_begins_anew_after_an_outage(self):
+        plan = [{"at": "repair", "do": "outage", "times": 3}]
+        self.go(plan)
+        state = self.json("state.json")
+        for call in state["turns"]["repair"]["calls"]:
+            call["seconds"] = 9999.0
+        research.save(os.path.join(self.folder(), "state.json"), json.dumps(state))
+        self.finished(*self.go(plan))
+        self.assertEqual(self.json("run-report.json")["not_done"], {})
+
     def test_a_reviewer_that_failed_is_not_asked_when_the_objections_are_put_together(self):
         plan = [{"at": "facts", "do": "error", "times": 3}, {"at": "correction", "do": "limit"}]
         self.assertEqual(self.go(plan)[0], 3)
@@ -1264,12 +1453,46 @@ class Small(unittest.TestCase):
                 research.save(stream, json.dumps({"type": "result", "is_error": False, "result": text}))
                 self.assertEqual(research.outcome(stream, base + "/none")["status"], wanted)
 
+    def test_what_is_an_outage(self):
+        with tempfile.TemporaryDirectory() as base:
+            stream = os.path.join(base, "s")
+            for text, bad, wanted in (("API Error: 500 Internal server error", True, True), ("API Error: 529 Overloaded", True, True),
+                                      ('API Error: 503 {"type":"error"}', True, True), ("API Error (Connection error.)", True, True),
+                                      ("API Error: Request timed out.", True, True), ("Repeated 529 Overloaded errors", True, True),
+                                      ("Unable to connect to API. Check your internet connection", True, True),
+                                      ("Unable to connect to API (ECONNREFUSED)", True, True),
+                                      ("Can't reach the API server — check your internet or DNS (ENOTFOUND)", True, True),
+                                      ("API Error: Can’t reach the API server", True, True), ("No internet route — check your connection or VPN (", True, True),
+                                      ("Couldn't connect through your proxy (", True, True), ("Connection refused — a firewall", True, True),
+                                      ("API Error: Server error mid-response.", True, True), ("The response stalled before a response was produced.", True, True),
+                                      ("The response stopped arriving.", True, True), ("Part of the response never arrived", True, True),
+                                      ("The response stream was malformed", True, True), ("Your computer went to sleep before", True, True),
+                                      ("Opus is experiencing high load, please use /model", True, True), ("Connection lost before a response", True, True),
+                                      ("API Error: Request was aborted.", True, False),
+                                      ("API Error: 400 due to tool use concurrency issues.", True, False), ("API Error: 413 too large", True, False),
+                                      ("Prompt is too long", True, False), ("The study had 500 people and the API was overloaded", False, False)):
+                with self.subTest(text):
+                    research.save(stream, json.dumps({"type": "result", "is_error": bad, "result": text}))
+                    self.assertEqual(research.outcome(stream, base + "/none")["down"], wanted)
+            for code, wanted in ((None, True), (0, True), (529, True), ("529", True), ([], True), (429, False), (401, False)):
+                with self.subTest(code=code):
+                    research.save(stream, json.dumps({"type": "system", "subtype": "api_retry", "error_status": code}))
+                    self.assertEqual(research.outcome(stream, base + "/none", timed_out=True)["down"], wanted)
+            research.save(stream, json.dumps({"type": "result", "is_error": True, "result": "Prompt is too long"}))
+            research.save(base + "/e", "a server of its own: connection refused")
+            self.assertFalse(research.outcome(stream, base + "/e")["down"])
+            research.save(stream, "")
+            research.save(base + "/e", "API Error: 502 Bad gateway")
+            self.assertTrue(research.outcome(stream, base + "/e")["down"])
+            self.assertFalse(research.outcome(stream, base + "/none", timed_out=True)["down"])
+
     def test_a_fault_of_the_account_stops_as_a_limit_does(self):
         """It lasts until the person does something: tried again it fails at every step, and the research was closed without its review."""
         with tempfile.TemporaryDirectory() as base:
             stream = os.path.join(base, "s")
             for text, wanted in (("Login expired · Please run /login", "usage-limit"), ("Not logged in · Please run /login", "usage-limit"),
-                                 ("Credit balance is too low", "usage-limit"), ("You're out of extra usage · resets 5pm", "usage-limit"),
+                                 ("Credit balance is too low", "usage-limit"), ("Credit balance too low · Add funds: x", "usage-limit"),
+                                 ("Invalid API key · Fix external API key", "usage-limit"), ("You're out of extra usage · resets 5pm", "usage-limit"),
                                  ("API Error: 500 Internal server error", "error")):
                 with self.subTest(text):
                     research.save(stream, json.dumps({"type": "result", "is_error": True, "result": text}))

@@ -1,6 +1,6 @@
 # Triangulate
 
-Version 2.0.1. Triangulate answers one question with research on the web. It reads the pages itself and gives a link beside each fact. Other agents, who did not write the answer, try to find what is wrong or missing in it. Then a program checks the links and the quotes in its list of sources.
+Version 2.0.2. Triangulate answers one question with research on the web. It reads the pages itself and gives a link beside each fact. Other agents, who did not write the answer, try to find what is wrong or missing in it. Then a program checks the links and the quotes in its list of sources.
 
 You write a question in a text file. Claude searches, reads, writes and corrects the answer. You get the answer and a record of what was checked.
 
@@ -68,7 +68,7 @@ Write the question in a text file outside this folder. Say what you want to deci
 
 **For an answer in another language, ask for it in the request** ("Answer in Portuguese"), and add `--language pt`: that option (`en`, `es`, `pt` or `fr`) is only for the few notices that the program itself adds.
 
-It takes about half an hour to an hour, or more, which is an estimate too. Ctrl+C stops it. If it stops, because your usage limit is reached, your login expired or your credit ran out, the same command goes on from where it was once that is solved. Only what an earlier version of the program left unfinished begins again, at its whole cost, and the screen says so.
+It takes about half an hour to an hour, or more, which is an estimate too. Ctrl+C stops it. If it stops, because your usage limit is reached, your login expired, your credit ran out or Claude's service is down, the same command goes on from where it was once that is solved. Only what an earlier version of the program left unfinished begins again, at its whole cost, and the screen says so.
 
 The same request gives the answer that it already has: to research it again, give another folder. If you change the request, the same command begins a new research. `--folder <folder>` keeps the research in another place: a new or an empty folder, outside this one. Do not give a folder that you use for something else: the program writes rules there that would also bind your own sessions of Claude Code, so it refuses it.
 
@@ -118,7 +118,7 @@ There is one method, for every question:
 5. The correction is almost a new text, so three agents read it whole: one compares it with the draft and says what was lost on the way, one compares its parts with one another, and one reads it in the place of the person who asked. The author answers them with small changes. No agent compares the new sentences with their sources: only the program sees their links, quotes and figures.
 6. The program compares the links and the quotes in the list of sources with the pages. The author repairs once what fails, and the program marks what still fails.
 
-If another step than the author's research fails, the answer is delivered without it, and `checks.md` says which one. Without that research there is no answer: the same command tries it again.
+If another step than the author's research fails, the answer is delivered without it, and `checks.md` says which one. Without that research there is no answer: the same command tries it again. But when it is Claude's service that does not answer, or your connection with it, the program stops after the draft and the same command does that step later. Only a step that has stopped it three times, the first one a day ago or more, while the service answers other questions, is left out; the correction never is.
 
 ## What it costs
 
@@ -169,7 +169,7 @@ Nothing else is needed: the next research takes them. Or give them in the termin
 
 - Your request, the pages that are read and the answer go to Anthropic, as in any session of Claude Code.
 - The words of the searches go to Claude's web search, to the search engines Keenable and Parallel, which keep them, and to the other sources. They come from your question: do not write in it what must stay secret. The agents are told not to put data of your request into an address, but no program can guarantee it.
-- Each site that is opened sees your internet address and the name `Research-Tool/2.0.1 (automated reader)`. Your name and mail are not sent.
+- Each site that is opened sees your internet address and the name `Research-Tool/2.0.2 (automated reader)`. Your name and mail are not sent.
 - Everything read stays in your computer: in the folder of the research, and in the copy of each session that Claude Code keeps under `~/.claude/projects/`. If you delete the research, delete that too. It holds texts of others: do not publish it whole.
 
 ## The rule on blocks

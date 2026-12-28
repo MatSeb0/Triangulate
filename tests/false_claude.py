@@ -36,7 +36,7 @@ def part():
                        ("You check the facts and the sums", "facts"), ("You read again all that the author had", "left-out"),
                        ("You are the researcher and the only author", "lead"),
                        ("These objections have no reply", "replies"), ("Which word did I ask", "word"),
-                       ("This is a test of your tools", "probe")):
+                       ("This is a test of your tools", "probe"), ("whether the service of Claude answers", "service")):
         if mark in PROMPT:
             return name
     return None
@@ -77,6 +77,8 @@ def reply(name, prompt):
     if name == "left-out":
         return json.dumps({"left_out": [{"what": "SECRET-LEFT", "why": "w", "sentence": "The figure is 12", "against": False,
                                          "url": "https://a.org/1", "quote": "", "serious": True}], "notes": ""})
+    if name == "service":
+        return "yes"
     if name == "word":
         return "walnut"
     ids = list(dict.fromkeys(re.findall(r"\bO-\d\d\b", prompt.split("<objections-")[-1].split("</objections-")[0] if name == "correction"
@@ -121,6 +123,10 @@ def main():
     if fault == "limit-early":
         out({"type": "assistant", "session_id": sid, "message": {"id": "s", "model": "<synthetic>", "content": []}})
         return ended("You've hit your session limit · resets 5pm", error=True, cost=0)
+    if fault in ("outage-early", "dns"):     # the service gave nothing at all
+        out({"type": "assistant", "session_id": sid, "message": {"id": "s", "model": "<synthetic>", "content": []}})
+        return ended("API Error: Connection error." if fault == "outage-early" else "Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+                     error=True, cost=0)
     with open(card, "w", encoding="utf-8") as fh:
         json.dump({"part": name, "prompt": asked}, fh)
     out({"type": "assistant", "session_id": sid, "message": {
@@ -141,7 +147,14 @@ def main():
         os.kill(os.getppid(), signal.SIGKILL)
         time.sleep(60)
     if fault == "error":
-        return ended("API Error: 500", error=True)
+        return ended("API Error: 400 this request is not valid", error=True)
+    if fault == "outage":
+        return ended("API Error: 529 Overloaded", error=True)
+    if fault in ("retrying", "retrying-429", "retried"):                 # it was still trying when its time was over
+        out({"type": "system", "subtype": "api_retry", "session_id": sid, "attempt": 3, "error_status": 429 if fault == "retrying-429" else None})
+        if fault == "retried":
+            out({"type": "assistant", "session_id": sid, "message": {"id": "again", "model": "claude-opus-5-6", "content": []}})
+        time.sleep(60)
     text = {"broken": '{"results": [', "empty": "", "no-source": "My helpers are still working.", "short": "Corrected.",
             "no-replies": FIXED, "brief": BRIEF, "odd-names": ODD_NAMES, "no-choice": '{"needs":[{"need":"n","why":"w"}],"sources":[]}',
             "only-sources": '{"sources":[{"id":"alpha","queries":["alpha one"]}]}', "names": '{"needs":[{"need":"SECRET-NEED","why":"w"}],"sources":["alpha","beta"]}',
