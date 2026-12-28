@@ -83,7 +83,8 @@ ACCOUNT_RE = re.compile(r"credit balance (?:is )?too low|invalid api key|out of 
 DOWN_RE = re.compile(r"API Error:? ?\(?(?:5\d\d\b|connection|request timed out|overloaded)|unable to connect to API|can.t reach the API|repeated 529|"
                      r"\boverloaded_error\b|experiencing high load|connection refused|connection lost|no internet route|"
                      r"couldn.t connect through your proxy|server error mid-response|response (?:stalled|stopped arriving|stream was malformed)|"
-                     r"part of the response never arrived|computer went to sleep", re.I)
+                     r"part of the response never arrived|computer went to sleep|failed to refresh oauth token|"
+                     r"oauth access token could not be refreshed|could not refresh your login", re.I)
 LASTS = 86400                                  # seconds since a turn first stopped the run: what goes on failing may be a fault of its own
 SERVICE = "This only asks whether the service of Claude answers. Reply with one word: yes"
 LOST_RE = re.compile(r"no conversation found|session\b[^\n]{0,80}\b(?:not found|does not exist|already in use)", re.I)
@@ -339,7 +340,7 @@ class Run:
 
     def helpers(self):
         """The only helpers that guard.py lets the author launch: one for each kind of place, and one for any other part. They have the common
-        rules by themselves, and not because the author copies them, which it often did in part."""
+        rules by themselves, and not because the author copies them, which it may do only in part."""
         about = {"helper": "Researches one part of the question that is not of one kind of place", **PLACES}
         return {name: {"description": what + ". It has web search and the program that opens pages", "tools": ["WebSearch", "Bash"],
                        "prompt": self.fill("helper", place=self.fill("place-" + name, common=False) if name in PLACES else "")}
@@ -354,7 +355,7 @@ class Run:
             env["DISABLE_PROMPT_CACHING"] = "1"      # one turn with a long text: what it would write is dearer, and never read
         # A prompt holds texts of the web: without this, "@/a/file" in one could add that file to it, and no hook would see it.
         # The cache of 5 minutes: to write that of 1 hour costs 8 USD a million and not 5. Not for the author, who waits longer than that for
-        # the reviewers and in writing the answer: a long session, written whole again, cost more than was saved.
+        # the reviewers and in writing the answer: a long session, written whole again, costs more than is saved.
         if session != "lead":
             env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = "5m"
         return dict(env, DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_FILE_MENTIONS="1", TRIANGULATE_RUN=self.folder, TRIANGULATE_WHO=session)
@@ -708,7 +709,7 @@ class Run:
                               "are still working, wait for them. Reply with the whole answer, in the form asked, and nothing else.",
                               prompt, LIMITS["again"])
             draft = second if second and (A.links(second) or len(second) > len(draft)) else draft
-        self.write("draft.md", self.still(self.inline(draft)).strip("\r\n"))
+        self.write("draft.md", self.still(self.inline(A.unfenced(draft))).strip("\r\n"))
 
     def inline(self, text):
         """The text with each address beside its link: the check cannot see one that stands apart."""
@@ -850,6 +851,8 @@ class Run:
             fresh = (self.lead_prompt() + "\n\nThe research is done, and this is your draft:\n" + self.tag("draft", draft)
                      + "\n\n" + self.fill("correction", common=False, **given))
             reply, fault, brief = self.ask("correction", "lead", prompt, fresh, LIMITS["correction"]), "there was no reply", False
+            if reply is None:
+                fault = self.state["turns"]["correction"].get("reason") or fault
             for again in (True, False):
                 if reply is not None:
                     new, said = A.split_correction(reply)
@@ -888,8 +891,8 @@ class Run:
                          LIMITS["again"])
         return {r["id"]: r for r in A.read_replies(reply or "") if r["id"] in {o["id"] for o in items}}
 
-    # ---- the second look, at the corrected answer: what it lost, whether its parts agree, whether it serves the person. To compare each new
-    # sentence with its source again was tried and left (28d5d1e): it cost ten times as much as one reader, and most of it was of little worth.
+    # ---- the second look, at the corrected answer: what it lost, whether its parts agree, whether it serves the person. No
+    # agent compares each new sentence with its source again: it costs ten times as much as one reader, and most of what it says is of little worth.
     def lost(self):
         prompt = self.fill("lost", common=False, request=self.read("request.md"), before=self.read("draft.md"), draft=self.read("corrected.md"),
                            objections=A.objections_text(A.with_replies(self.maybe("objections.json") or [], self.maybe("replies.json") or []),
@@ -1364,7 +1367,7 @@ def open_run(project, request, language, new=False):
     try:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise SystemExit("STOP: a run of this project is already going") from None
+        raise SystemExit(f"STOP: a research is already going in {project}. Wait for it, or give this one another folder with --folder") from None
     mark = hashlib.sha256(request.encode("utf-8", "replace")).hexdigest()
     folder = left = None
     for name in sorted(filter(RUN_ID.match, os.listdir(base)), reverse=True):
@@ -1463,7 +1466,9 @@ def cmd_go(a):
     if a.keep_request:                             # only now: a command that is refused leaves the one that was there
         save(os.path.join(a.project, "request.md"), request)
     if run.finished():
-        return finish(run, ending(run, "Finished before: "))
+        had = run.state["language"] or "en"
+        other = f"\nIt was finished with --language {had}: its notices stay in that language." * bool(a.language and a.language.lower()[:2] != had.lower()[:2])
+        return finish(run, ending(run, "Finished before: ") + other)
     return work_of(run, run.go, lambda _n: ending(run, "The answer is in "))
 
 

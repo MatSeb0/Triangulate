@@ -60,8 +60,6 @@
       "terms_note": "the key goes only to this host, in the query of the address, and is never logged or written",
       "good_for": [
         "scholarly search",
-        "seed works",
-        "backward and forward citation chaining",
         "work metadata",
         "free copies of a study"
       ],

@@ -1,6 +1,6 @@
 # Triangulate
 
-Version 2.0.3. Triangulate answers one question with research on the web. It reads the pages itself and gives a link beside each fact. Other agents, who did not write the answer, try to find what is wrong or missing in it. Then a program checks the links and the quotes in its list of sources.
+Version 2.0.4. Triangulate answers one question with research on the web. It reads the pages itself and gives a link beside each fact. Other agents, who did not write the answer, try to find what is wrong or missing in it. Then a program checks the links and the quotes in its list of sources.
 
 You write a question in a text file. Claude searches, reads, writes and corrects the answer. You get the answer and a record of what was checked.
 
@@ -33,7 +33,7 @@ It does not:
 
 - **Linux.** It was run and tested only there. It uses functions that Windows does not have. macOS was never tried.
 - **Python 3.** It was tested only with 3.14; an older one may fail. No package is needed.
-- **Claude Code**, the command `claude`, version 2.1.299 or later, with your session started in it. Tried with 2.1.358. The program uses a setting that older versions ignore: with it, a file name written after `@`, in a page or in your request, is only text, and that file is not added to what Claude reads. The program uses the model `claude-opus-5-6`, so your account must have it.
+- **Claude Code**, the command `claude`, version 2.1.299 or later, with your session started in it: the program refuses an older one, which would add to what Claude reads any file that a page names after `@`. Tried with 2.1.358. The program uses the model `claude-opus-5-6`, so your account must have it.
 - **`pdftotext`**, to read PDF files. Without it the rest works, and PDF files are told as not read.
 
 The program does not run in a container. Only `pdftotext` runs in a sandbox of its own, when the system has `bwrap`. The agents are limited by Claude Code's own permissions and by a hook (`program/guard.py`): they can search the web, launch helpers and run `program/web.py`, and nothing else.
@@ -42,7 +42,7 @@ The program does not run in a container. Only `pdftotext` runs in a sandbox of i
 
 On Debian or Ubuntu; in another system, install the same programs its own way.
 
-1. Install the programs: `sudo apt install git python3 poppler-utils` (`pdftotext` comes in `poppler-utils`).
+1. Install the programs: `sudo apt install git python3 poppler-utils bubblewrap` (`pdftotext` comes in `poppler-utils`, and `bwrap` in `bubblewrap`).
 2. Install Claude Code as its page says: https://code.claude.com/docs
 3. Run `claude` once, start your session, and leave with `/exit`.
 4. Get this folder: `git clone <address of this repository> triangulate`, then `cd triangulate`. Its whole path may have only letters without accents, digits and `. _ - ~ + @`: no spaces.
@@ -50,11 +50,13 @@ On Debian or Ubuntu; in another system, install the same programs its own way.
 6. If you have keys of other services, load them now, or any other day: "Optional keys" says which there are, where each one is made and where it goes. You can skip this.
 7. If you want, check it with a short real session, which costs a little: `python3 triangulate.py probe`. Near the end it says `ALL WORKED`, or what did not.
 
+To bring a later version, run `git pull` in this folder when no research is going. A research that is not finished may then have to begin again: finish it first.
+
 The program removes the variables that begin with `ANTHROPIC_` and `CLAUDE` before it starts `claude`, so a key given in `ANTHROPIC_API_KEY` is not used: start your session in Claude Code.
 
 ## Ask for a research
 
-Write the question in a text file outside this folder. Say what you want to decide, what the answer must cover and how long it should be. For example, `~/green-roofs.txt`:
+Write the question in a file of plain text (UTF-8) outside this folder. Say what you want to decide, what the answer must cover and how long it should be. For example, `~/green-roofs.txt`:
 
     Question: how much do green roofs lower the temperature inside a building in summer?
     I have to decide whether to put one on a two-storey school in a city with dry summers.
@@ -62,15 +64,15 @@ Write the question in a text file outside this folder. Say what you want to deci
     what else gives a similar effect for less money; what is not known.
     Begin with a short answer. At most 1,200 words. Answer in English.
 
-**The next command spends money, or part of your plan's allowance, as soon as you give it: about 50 USD for a wide question.** The last three cost 62, 57 and 38, and there is no limit: see "What it costs". Then:
+**The next command spends money, or part of your plan's allowance, as soon as you give it: about 50 USD for a wide question, about 10 for a narrow one.** There is no limit: see "What it costs". Then:
 
     python3 triangulate.py go --request ~/green-roofs.txt
 
 **For an answer in another language, ask for it in the request** ("Answer in Portuguese"), and add `--language pt`: that option (`en`, `es`, `pt` or `fr`) is only for the few notices that the program itself adds.
 
-It takes about half an hour to an hour, or more, which is an estimate too. Ctrl+C stops it. If it stops, because your usage limit is reached, your login expired, your credit ran out or Claude's service is down, the same command goes on from where it was once that is solved. Only what an earlier version of the program left unfinished begins again, at its whole cost, and the screen says so.
+It takes from a quarter of an hour, for a narrow question, to an hour or more. Ctrl+C stops it. If it stops, because your usage limit is reached, your login expired, your credit ran out or Claude's service is down, the same command goes on from where it was once that is solved. Only what an earlier version of the program left unfinished begins again, at its whole cost, and the screen says so.
 
-The same request gives the answer that it already has: to research it again, give another folder. If you change the request, the same command begins a new research. `--folder <folder>` keeps the research in another place: a new or an empty folder, outside this one. Do not give a folder that you use for something else: the program writes rules there that would also bind your own sessions of Claude Code, so it refuses it.
+The same request gives the answer that it already has: to research it again, give another folder. If you change the request, the same command begins a new research. `--folder <folder>` keeps the research in another place: a new or an empty folder, outside this one and not below a folder that has a `CLAUDE.md`, whose instructions may reach the agents. Do not give a folder that you use for something else: the program writes rules there that would also bind your own sessions of Claude Code, so it refuses it.
 
 ## Where the answer is
 
@@ -122,7 +124,7 @@ If another step than the author's research fails, the answer is delivered withou
 
 ## What it costs
 
-There is no limit of money: only of time for each step. A wide question may cost about 50 USD at the list prices of the model, and a narrow one less. That comes from five real researches with this method, all on wide questions: 65, 59, 62, 57 and 38 USD, in half an hour to three quarters. The first two had three kinds of reviewers more, which were taken out. About half goes to the author and its helpers, who open hundreds of pages. With a subscription you do not pay that amount: it uses up part of your plan's allowance. The cost of each research is at the end of its `checks.md`.
+There is no limit of money: only of time for each step. At the list prices of the model a wide question costs about 50 USD: until now from 38 to 65, in some 40 minutes, and narrow ones from 9 to 11, in a quarter of an hour. They are few, so yours may cost more. About half goes to the author and its helpers, who open hundreds of pages. With a subscription you do not pay that amount: it uses up part of your plan's allowance. The cost of each research is at the end of its `checks.md`.
 
 ## Optional keys
 
@@ -156,7 +158,7 @@ Nothing else is needed: the next research takes them. Or give them in the termin
 
 ## Limits and known problems
 
-- **What was measured is little.** Two blind judges, which are AI models, preferred its answer to that of version 1.0.1 on two questions of two, at some three and nine times the cost; on the first, it was the best of three answers of this method. It was not compared with Claude Code without this program; earlier versions were, with no clear win. What it adds for certain is the record: which pages were opened, which quotes are on them, what was refused.
+- **How good its answers are was measured little:** on few questions, with AI models as judges. For a question with one short answer, Claude Code alone may give much the same for far less. What this program adds for certain is the record: which pages were opened, which quotes are on them, what was refused.
 - **Reddit refuses programs,** and its pages are not opened. What its users write is read only in the extracts that the search engines Keenable and Parallel give, and the answer says so. Discord is read only where a community publishes its messages on the web. Of TikTok, Instagram, Threads, Facebook and X, only the public posts that open without an account, usually without their replies.
 - **Shops refuse programs.** Amazon in the United States and the United Kingdom and the search of Made-in-China refused and are switched off; Alibaba answered with a CAPTCHA. Amazon Australia and AliExpress worked, and may stop any day. The prices are those shown to a visitor from your country, and may lack the shipping.
 - **No source gives real sales** of a product or of a shop. What there is are signs, such as numbers of ratings.
@@ -169,7 +171,7 @@ Nothing else is needed: the next research takes them. Or give them in the termin
 
 - Your request, the pages that are read and the answer go to Anthropic, as in any session of Claude Code.
 - The words of the searches go to Claude's web search, to the search engines Keenable and Parallel, which keep them, and to the other sources. They come from your question: do not write in it what must stay secret. The agents are told not to put data of your request into an address, but no program can guarantee it.
-- Each site that is opened sees your internet address and the name `Research-Tool/2.0.3 (automated reader)`. Your name and mail are not sent.
+- Each site that is opened sees your internet address and the name `Research-Tool/2.0.4 (automated reader)`. Your name and mail are not sent.
 - Everything read stays in your computer: in the folder of the research, and in the copy of each session that Claude Code keeps under `~/.claude/projects/`. If you delete the research, delete that too. It holds texts of others: do not publish it whole.
 
 ## The rule on blocks

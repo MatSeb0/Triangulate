@@ -523,8 +523,10 @@ class Client:
         if refusal is not None:
             return None, refusal
         if current.startswith("https:") and following.startswith("http:"):
-            # A redirect from https to plain http is not followed.
-            return None, "scheme"
+            # Plain http is never sent after https: the same address is asked for over https, unless it is the one that sent here.
+            following, refusal = _check_url("https:" + following[5:])
+            if refusal is not None or following == current:
+                return None, "scheme"
         if _carries(following, secrets):
             # A redirect that echoes a key would hand it to the next host.
             return None, "screen"

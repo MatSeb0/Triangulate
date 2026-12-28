@@ -17,7 +17,7 @@ import facts
 import quotes
 import textcache
 
-# A line of fewer words is not content (boilerplate rule of this step).
+# A line of fewer words is not content.
 MIN_LINE_WORDS = 5
 _QUOTED = re.compile('["“„«‹「『]'
                      '([^"“”„«»‹›「」『』\\n]{1,2000})'

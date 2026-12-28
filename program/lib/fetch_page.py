@@ -526,7 +526,9 @@ ALLOWED_CODECS = frozenset((
     "cp1257", "cp1258", "iso8859-2", "iso8859-3", "iso8859-4", "iso8859-5", "iso8859-6", "iso8859-7",
     "iso8859-8", "iso8859-10", "iso8859-13", "iso8859-14", "iso8859-15", "iso8859-16", "koi8-r", "koi8-u",
     "shift_jis", "euc_jp", "iso2022_jp", "euc_kr", "gb2312", "gbk", "gb18030", "big5", "mac-roman", "cp866",
-    "cp874", "tis-620"))
+    "cp874", "cp932", "cp949"))
+_WIDER = {"shift_jis": "cp932", "euc_kr": "cp949", "gb2312": "gb18030", "gbk": "gb18030", "iso8859-9": "cp1254", "iso8859-11": "cp874", "tis-620": "cp874"}
+_UNKNOWN = {"x-sjis": "cp932", "windows-949": "cp949", "x-gbk": "gb18030"}
 # Labels that browsers read as Windows-1252.
 _AS_CP1252 = frozenset(("ascii", "iso8859-1", "latin-1"))
 
@@ -547,13 +549,21 @@ _CONTROLS = re.compile("[\x00-\x1f\x7f-\x9f]")
 _STYLE_HIDDEN = (
     re.compile(r"(?:^|[;\s])display\s*:\s*none(?![\w-])"),
     re.compile(r"(?:^|[;\s])visibility\s*:\s*(?:hidden|collapse)(?![\w-])"),
-    re.compile(r"(?:^|[;\s])opacity\s*:\s*(?:0|0?\.0{1,9}|0%)\s*(?:;|!|$)"),
-    re.compile(r"(?:^|[;\s])font-size\s*:\s*0(?:\.0{1,9})?(?:px|em|rem|pt|%|vw|vh)?\s*(?:;|!|$)"),
     re.compile(r"(?:^|[;\s])clip\s*:\s*rect\(\s*[01](?:px)?[\s,]{1,9}[01](?:px)?"),
     re.compile(r"(?:^|[;\s])clip-path\s*:\s*(?:inset\(\s*50%|circle\(\s*0)"),
     re.compile(r"(?:^|[;\s])transform\s*:\s*scale\(\s*0(?:\.0{1,9})?\s*\)"),
     re.compile(r"(?:^|[;\s])color\s*:\s*transparent(?![\w-])"),
 )
+_STYLE_FADED = re.compile(r"(?:^|[;\s])opacity\s*:\s*(?:0|0?\.0{1,9}|0%)\s*(?:;|!|$)")
+# What a script fades in when the page is shown.
+_STYLE_MOVES = re.compile(r"(?:^|[;\s])(?:-webkit-|-moz-|-ms-|-o-)?(?:transition|transform|will-change)\s*:\s*(?!none\b|auto\b|initial\b|unset\b)[^;\s]")
+_STYLE_UNTOUCHED = re.compile(r"(?:^|[;\s])pointer-events\s*:\s*none")
+# Parts of a sentence: one that fades beside another, as a price and its yearly one, would join it in a false figure.
+_IN_A_SENTENCE = frozenset("span b strong i em u s del ins sup sub small mark font label time data".split())
+_FONT_SIZE = re.compile(r"(?:^|[;\s])font-size\s*:\s*([^;!]+)(!\s*important)?")
+# The sizes that do not go by that of the element that holds them; another value does not end a size of 0, as in a browser.
+_OWN_SIZE = re.compile(r"(?=[\d.]*[1-9])(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|pc|rem|cm|mm|in|q|vw|vh|vmin|vmax)|(?:xx?-)?(?:small|large)|medium|xxx-large")
+_NO_SIZE = re.compile(r"(?:0+(?:\.0+)?|\.0+)(?:px|em|rem|pt|%|vw|vh)?\s*")
 _STYLE_ZERO_BOX = re.compile(r"(?:^|[;\s])(?:max-)?(?:height|width)\s*:\s*0(?:px|em|rem|%)?\s*(?:;|!|$)")
 _STYLE_OVERFLOW_HIDDEN = re.compile(r"(?:^|[;\s])overflow\s*:\s*hidden")
 # Off-screen positioning: a large negative offset or indent.
@@ -1204,11 +1214,12 @@ def _codec(label) -> str | None:
     if _LABEL.match(label) is None:
         return None
     try:
-        name = codecs.lookup(label).name
+        name = codecs.lookup(_UNKNOWN.get(label.lower(), label)).name
     except LookupError:
         return None
     if name in _AS_CP1252:
         return "cp1252"
+    name = _WIDER.get(name, name)
     return name if name in ALLOWED_CODECS else None
 
 
@@ -1303,6 +1314,7 @@ class _Reader:
         self.items: list = []           # the open elements with an itemscope: [place in stack, where it stands (_OWN ...), its article]
         self.paid_study = False
         self.stack: list = []           # (name, flags, heading level, visible count at push)
+        self.sizes: list = []           # of each one, whether its letters have size 0
         self.open: dict = {}            # name -> stack positions of the open elements of that name
         self.scope_at: list = []        # stack positions of open scope-bounding elements
         self.table_scope_at: list = []  # the same for table parts
@@ -1515,6 +1527,10 @@ class _Reader:
             self.flush_hidden()
         parent = self.items[-1] if self.items else None
         self.push(name, flags, level, mark)
+        size = self.without_size(attrs)
+        if size != (bool(self.sizes) and self.sizes[-1]):
+            self.flush_hidden()
+        self.sizes.append(size)
         if name not in ("html", "body"):
             if PAYWALL_MARKER in marker:
                 self.walls += 1
@@ -1554,7 +1570,7 @@ class _Reader:
             self.hidden_piece(text)
             return
         if name == "textarea":
-            if self.hidden_by_attrs(attrs) or self.paid is not None and self.in_paid_part(name, attrs):
+            if self.hidden_by_attrs(attrs) or self.without_size(attrs) or self.paid is not None and self.in_paid_part(name, attrs):
                 self.hidden_piece(html.unescape(content))
             else:
                 self.boundary("div")
@@ -1642,7 +1658,12 @@ class _Reader:
         mark = -1
         # A template never renders; a title reached here belongs to inline graphics and is a tooltip.
         paid = self.paid is not None and self.in_paid_part(name, attrs)
-        if paid or name in ("template", "title") or self.hidden_by_attrs(attrs):
+        style = _strip_css_comments((attrs.get("style") or "").lower())
+        faded = _STYLE_FADED.search(style) is not None
+        # A window that is still to come: open, it would be taken for one that closes the page.
+        window = faded and self.covers_page(name, attrs, (attrs.get("class", "") + " " + attrs.get("id", "")).lower())
+        apart = faded and (name in _IN_A_SENTENCE or _STYLE_UNTOUCHED.search(style) is not None)
+        if paid or name in ("template", "title") or window or apart or self.hidden_by_attrs(attrs):
             flags |= 1 << _HIDDEN
             if not paid and name not in ("template", "title"):
                 flags |= 1 << _FOLDED
@@ -1688,12 +1709,21 @@ class _Reader:
         style = _strip_css_comments(style.lower())
         if any(pattern.search(style) for pattern in _STYLE_HIDDEN):
             return True
+        if _STYLE_FADED.search(style) and "data-w-id" not in attrs and not _STYLE_MOVES.search(style):
+            return True
         if _STYLE_ZERO_BOX.search(style) and _STYLE_OVERFLOW_HIDDEN.search(style):
             return True
         for match in _STYLE_OFFSET.finditer(style):
             if int(match.group(1)) >= _OFFSET_MIN.get(match.group(2), 500):
                 return True
         return False
+
+    def without_size(self, attrs: dict) -> bool:
+        """Whether the letters of an element have size 0: its own, or that of the element that holds it. A part of 0 is 0."""
+        held = bool(self.sizes) and self.sizes[-1]
+        own = [(bool(first), size.strip()) for size, first in _FONT_SIZE.findall(_strip_css_comments((attrs.get("style") or "").lower()))]
+        own = [(first, _NO_SIZE.fullmatch(size) is not None) for first, size in own if _NO_SIZE.fullmatch(size) or _OWN_SIZE.fullmatch(size)]
+        return max(enumerate(own), key=lambda one: (one[1][0], one[0]))[1][1] if own else held
 
     def push(self, name: str, flags: int, level: int, mark: int) -> None:
         at = len(self.stack)
@@ -1719,6 +1749,8 @@ class _Reader:
         if flags & (1 << _HIDDEN):
             self.flush_hidden()
         self.stack.pop()
+        if self.sizes.pop() != (bool(self.sizes) and self.sizes[-1]):
+            self.flush_hidden()
         if self.covers and len(self.stack) == self.covers[-1][0]:
             self.end_cover()
         if self.items and len(self.stack) == self.items[-1][0]:
@@ -1773,7 +1805,7 @@ class _Reader:
 
     @property
     def hidden(self) -> bool:
-        return self.c[_HIDDEN] > 0 or self.overflow > 0
+        return self.c[_HIDDEN] > 0 or self.overflow > 0 or bool(self.sizes) and self.sizes[-1]
 
     # -------------------------------------------------- text and blocks
 
@@ -1789,7 +1821,7 @@ class _Reader:
             piece = t[:TIME_TEXT_CHARS - capture[3]]
             capture[2].append(piece)
             capture[3] += len(piece)
-        if self.hidden:
+        if self.hidden and not (t.isspace() and not self.c[_HIDDEN] and not self.overflow):
             self.hbuf.append(t)
             # Folded: everything that hides this text is an attribute, never a template or the structural limits.
             if self.c[_FOLDED] == self.c[_HIDDEN] and not self.overflow:

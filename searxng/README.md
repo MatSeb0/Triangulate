@@ -2,7 +2,7 @@
 
 A program that asks other search engines and gives their results in one form. With it, Triangulate has one more source: `searxng-mwmbl`, a small general index. Without it nothing else changes: the source is simply not in the list.
 
-It is a small help, and a research does not need it: in a trial, about 6 in 10 of its results were of use.
+It is a small help, and a research does not need it: some 4 in 10 of its results are of no use.
 
 ## Install
 

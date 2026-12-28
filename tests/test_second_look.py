@@ -1,7 +1,7 @@
 """The look at the corrected answer: python3 -B tests/test_second_look.py
 
-In the first real research with this method the correction was nearly a new text, and it had forgotten things that the person needed.
-Two agents who only read a delivered answer saw what no reviewer had: parts that contradict each other, and advice that cannot be carried out.
+The correction is nearly a new text, and it can forget things that the person needs.
+And who reads the whole answer sees what no other reviewer does: parts that contradict each other, and advice that cannot be carried out.
 """
 import json
 import os
@@ -33,7 +33,8 @@ class Pieces(Case):
 
     def test_an_edit_that_does_not_say_what_takes_the_place(self):
         text = "It is 12 ([a](https://a.org)).\n\n## Sources\n\n- [a](https://a.org), 2023\n"
-        for given, refused, left in (({"new": 2024}, False, "2024"), ({}, True, "2023"), ({"new": None}, True, "2023"), ({"new": ""}, False, ", \n")):
+        for given, refused, left in (({"new": 2024}, False, "2024"), ({}, True, "2023"), ({"new": None}, True, "2023"), ({"new": ""}, False, ", \n"),
+                                     ({"new": ["2024"]}, True, "2023"), ({"new": {"text": "2024"}}, True, "2023"), ({"new": False}, True, "2023")):
             new, rows = A.repaired(text, [{"old": "2023", **given}], None)
             self.assertEqual((bool(rows[0]["refused"]), left in new), (refused, True), given)
 
@@ -226,7 +227,7 @@ class Runs(Case):
         return research.ending(run, "")
 
     def test_the_author_is_told_to_repeat_nothing_and_not_to_be_short(self):
-        """The owner's rule: length is a fault only when something is told twice. With a limit of words the author turned down what this person needed."""
+        """Length is a fault only when something is told twice. With a limit of words the author turns down what this person needs."""
         self.finished(*self.go())
         said = self.prompt("amend")
         self.assertIn("the same information in fewer words, and not less information", said)

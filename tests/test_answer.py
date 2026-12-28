@@ -265,6 +265,27 @@ class Objections(Case):
         self.assertEqual(A.read_json('{"results": []}', "results"), {"results": []})
         self.assertEqual(A.read_json('{"results": ["x", {"id": "S-001"}]}', "results"), good)
 
+    def test_the_last_block_of_an_answer_keeps_its_end(self):
+        steps = "1. Run:\n\n   ```sh\n   ls\n   ```\n\n2. ```sh\n   chrt -p 1\n   ```"
+        for answer in (steps, "Text.\n\n> ```\n> ls\n> ```\n\n```\nx\n```"):
+            for reply in (answer + "\n\n=====OBJECTIONS=====\nO-01 | corrected | x", answer + "\n\n```\n=====OBJECTIONS=====\nO-01 | corrected | x\n```"):
+                with self.subTest(reply=reply):
+                    self.assertEqual(A.split_correction(reply)[0], answer)
+
+    def test_an_answer_in_a_fence_of_code(self):
+        inside = "## Short answer\n\nRun this:\n\n```\nls\n```\n\nIt lists.\n\n## Sources\n\n- [a](https://a.org/1)"
+        between = "# install it\npip install x\n```\n\n%s\n\n```\nx --go" % inside
+        for text, wanted in (("```markdown\n" + inside + "\n```\n", inside), ("```\n" + inside + "\n```", inside), (inside, inside),
+                             ("````markdown\n" + inside + "\n````", inside), ("~~~md\n" + inside + "\n~~~\n", inside),
+                             ("```markdown\n" + inside.replace("```\nls", "```bash\nls") + "\n```", inside.replace("```\nls", "```bash\nls")),
+                             *((t, t) for t in ("```\n" + between + "\n```", "```markdown\n" + between + "\n```", "```\nls\n```\n\nIt lists.\n\n```\nls -l\n```"))):
+            self.assertEqual(A.unfenced(text), wanted)
+        mark = "\n=====OBJECTIONS=====\nO-01 | corrected | x\n"
+        for reply in (inside + mark, "```markdown\n" + inside + "\n```" + mark, "```markdown\n" + inside + mark + "```", "````md\n" + inside + mark + "````",
+                      "```markdown\n" + inside + "\n```\n\n```" + mark + "```", inside + "\n\n```" + mark + "```"):
+            text, replies = A.split_correction(reply)
+            self.assertEqual((text, [r["id"] for r in replies]), (inside, ["O-01"]))
+
     def test_correction(self):
         lines = "O-01 | corrected | x\n- **O-02** | kept | y | z\n"
         for mark in ("\n=====OBJECTIONS=====\n", "\n\n"):
@@ -578,7 +599,7 @@ class FinalCheck(Case):
         self.assertIn("- it costs 12\n- it sells", A.repaired(text, [{"old": "- it costs 10\n", "new": "- it costs 12"}], None)[0])
 
     def test_the_notice_of_the_search_engine_is_whole_only_once(self):
-        """In a real answer it stood 28 times whole, and both judges found that it broke the reading."""
+        """It can stand in many places of one answer, and whole in each it breaks the reading."""
         store(self.run_folder, [(f"https://f{n}.org/1", "ok", "The kettle broke in a week.") for n in (1, 2, 3)])
         for name in os.listdir(os.path.join(self.run_folder, "pages")):
             if name.endswith(".json"):

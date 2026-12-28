@@ -19,7 +19,7 @@ _TITLE = re.compile(r"\W*(?:request rejected|client challenge|vercel security ch
 # What only the page of a check has in its code; and what is in every page of a site with that product, so it tells a door only in one that has
 # no title and shows nothing.
 _CODE = re.compile(rb"<(?:script|iframe|meta)\b[^>]{0,2000}/(?:_sec/cp_challenge|\.well-known/sgcaptcha)/|\bsucuri_cloudproxy_js\s*="
-                   rb"|\bgokuProps\s*=|\bAwsWafIntegration\.checkForceRefresh\b|/_sec/verify\?provider=interstitial", re.I)
+                   rb"|\bgokuProps\s*=|\bAwsWafIntegration\.checkForceRefresh\b|/_sec/verify\?provider=interstitial|\bTEOJsChallengeSdk\b", re.I)
 _EVERYWHERE = b"/_Incapsula_Resource?"
 
 _YOU = r"you(?:'re| are) (?:a |an |not a |not an )?(?:human|person|robot|bot)\b"
@@ -43,7 +43,7 @@ _BEGINS = re.compile(r"\W*(?:(?:sorry|please|to continue|before you continue|lo 
 # What must be a whole line, or the title before the name of the site.
 _WHOLE = re.compile(r"\W*(?:access denied|just a moment|are you (?:a robot|human)|(?:human|bot) verification|robot check|attention required|"
                     r"acceso denegado|acesso negado|accès refusé|zugriff verweigert)\W*")
-_PATH = re.compile(r"/(?:blocked|captcha|robot-?check|bot-?check)(?:[./]|$)", re.I)
+_PATH = re.compile(r"/(?:blocked|(?:show)?captcha|robot-?check|bot-?check)(?:[./]|$)", re.I)
 _LONG_PATH = re.compile(r"/(?:verify[-_]?(?:you[-_]?are[-_]?)?human|human[-_]?(?:check|verify|verification))(?:[./]|$)", re.I)
 
 

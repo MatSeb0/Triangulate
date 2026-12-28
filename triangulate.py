@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -24,8 +25,34 @@ import research  # noqa: E402
 
 BASE = os.path.join("~", "triangulate-research")
 KEYS = os.path.join("~", ".config", "triangulate", "keys.env")
-COST = "A wide question may cost about 50 USD at list prices: the last three cost 62, 57 and 38. No amount stops it."
+COST = "A wide question may cost about 50 USD at list prices (from 38 to 65 until now), and a narrow one about 10. No amount stops it."
 OURS = {".claude", "events.jsonl", "request.md", "tmp"}      # what the folder of a research holds
+
+
+def old_claude():
+    """Stops with a version of Claude Code that adds to a prompt the files that a page names after "@"."""
+    try:
+        said = subprocess.run(["claude", "--version"], capture_output=True, text=True, errors="replace", timeout=30, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        said = ""
+    number = r"(?<!\d)(\d+)\.(\d+)\.(\d+)"                # another program may print its own before
+    found = re.search(number + r"[^\n]*\(Claude Code\)", said) or re.search(number, said)
+    if found and tuple(map(int, found.groups())) < (2, 1, 299):
+        raise SystemExit(f"STOP: Claude Code {'.'.join(found.groups())} is too old: 2.1.299 or later is needed. Run `claude update`")
+
+
+def language(value):
+    if value.lower()[:2] not in ("en", "es", "pt", "fr"):
+        raise argparse.ArgumentTypeError("give en, es, pt or fr")
+    return value
+
+
+@contextlib.contextmanager
+def writable(folder, then="Give another with --folder"):
+    try:
+        yield
+    except OSError as err:
+        raise SystemExit(f"STOP: the folder cannot be written ({err.strerror}): {folder}. {then}") from None
 
 
 def prepare(folder):
@@ -36,6 +63,7 @@ def prepare(folder):
         raise SystemExit("STOP: the research needs a folder outside the program's: there, its agents would read the instructions of this repository")
     if shutil.which("claude") is None:
         raise SystemExit("STOP: the command `claude` (Claude Code) is not installed, or is not in the PATH")
+    old_claude()
     settings = os.path.join(folder, ".claude", "settings.json")
     if not os.path.exists(settings):
         if os.path.exists(folder) and (not os.path.isdir(folder) or set(os.listdir(folder)) - OURS):
@@ -82,7 +110,7 @@ def main(argv=None):
         p.add_argument("--folder", help=f"where the research is kept; if not given, a folder in {BASE}")
         if name == "go":
             p.add_argument("--request", help="a text file with the question")
-            p.add_argument("--language", help="of the few words that the program itself adds to the answer: en, es, pt or fr (en); the answer comes in the language that the request asks for")
+            p.add_argument("--language", type=language, help="of the few words that the program itself adds to the answer: en, es, pt or fr (en); the answer comes in the language that the request asks for")
     a = ap.parse_args(argv)
     if a.cmd == "go" and not a.folder and not a.request:
         ap.error("go needs --request, --folder or both")
@@ -90,11 +118,14 @@ def main(argv=None):
     folder = os.path.realpath(os.path.expanduser(a.folder or os.path.join(BASE, name)))
     try:
         request = research.load(a.request) if a.cmd == "go" and a.request else None
-    except (OSError, UnicodeDecodeError) as err:
+    except UnicodeDecodeError:
+        raise SystemExit(f"STOP: the request is not plain text in UTF-8. Save it as a text file (.txt) with that encoding: {a.request}") from None
+    except OSError as err:
         raise SystemExit(f"STOP: the request cannot be read ({type(err).__name__}): {a.request}") from None
     if request is not None and not request.strip():
         raise SystemExit(f"STOP: the request is empty: {a.request}")
-    prepare(folder)
+    with writable(folder):
+        prepare(folder)
     if a.cmd == "go" and request is None and not os.path.isfile(os.path.join(folder, "request.md")):
         raise SystemExit("STOP: there is no request. Write it in a text file and give it with --request")
     options = [a.cmd, "--project", folder]
@@ -109,7 +140,10 @@ def main(argv=None):
               + "\n".join("  " + one for one in old))
     print("\n".join([f"Researching in {folder}", f"The events are in {events}. Ctrl+C stops; the same command goes on."] + [COST] * (a.cmd == "go")),
           flush=True)
-    with open(events, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(fh):
+    with writable(folder):
+        open(events, "a", encoding="utf-8").close()
+    kept = "What is finished is saved: open the folder or make room, and the same command goes on"
+    with writable(folder, kept), open(events, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(fh):
         start = fh.tell()
         code = research.main(options)
     end = last_result(events, start) or {}

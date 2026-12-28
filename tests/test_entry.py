@@ -134,6 +134,63 @@ class TestEntry(Case):
                 with open(done.stdout.split("The answer is in ")[1].split("\n")[0], encoding="utf-8") as fh:
                     self.assertIn(wanted, fh.read())
 
+    def test_a_language_that_the_notices_do_not_have_is_refused(self):
+        for given in ("spanish", "de", ""):
+            with self.subTest(given=given):
+                done = self.run_it("go", "--request", self.request, "--language", given)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("en, es, pt or fr", done.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "calls.jsonl")))
+        self.assertEqual(self.run_it("go", "--request", self.request, "--language", "es-AR").returncode, 0)
+
+    def test_another_language_for_what_is_finished_is_told(self):
+        self.run_it("go", "--request", self.request, "--language", "es")
+        self.assertNotIn("--language", self.run_it("go", "--request", self.request, "--language", "es-AR").stdout)
+        self.assertNotIn("--language", self.run_it("go", "--request", self.request).stdout)
+        self.assertIn("finished with --language es", self.run_it("go", "--request", self.request, "--language", "en").stdout)
+
+    def test_a_request_that_is_not_plain_text_says_what_to_do(self):
+        for data in ("¿Qué son las mareas?".encode("latin-1"), "Tides".encode("utf-16"), b"PK\x03\x04\xff\xfe"):
+            with open(self.request, "wb") as fh:
+                fh.write(data)
+            said = self.run_it("go", "--request", self.request).stderr
+            self.assertIn("plain text in UTF-8", said)
+            self.assertNotIn("UnicodeDecodeError", said)
+
+    def test_an_old_claude_is_refused_before_any_cost(self):
+        """It would add to a prompt the file that a page names after "@"."""
+        os.rename(self.claude, self.claude + "-real")
+        for number, stopped in (("2.1.298", True), ("1.9.900", True), ("v2.1.100", True), ("node 22.1.0\n2.1.100", True), ("mise 1.2.3\n2.1.358", False),
+                                ("2.1.299", False), ("2.2.0", False), ("no number", False)):
+            with self.subTest(number=number):
+                with open(self.claude, "w", encoding="utf-8") as fh:
+                    fh.write('#!/bin/sh\n[ "$1" = --version ] && echo "%s (Claude Code)" && exit\nexec "$0-real" "$@"\n' % number)
+                os.chmod(self.claude, 0o700)
+                done = self.run_it("probe")
+                self.assertEqual("claude update" in done.stderr, stopped, done.stderr)
+                self.assertEqual(done.returncode != 0, stopped)
+
+    def test_a_folder_that_cannot_be_written_is_told_in_words(self):
+        closed = os.path.join(self.base, "closed")
+        os.makedirs(closed, mode=0o500)
+        done = self.run_it("go", "--request", self.request, "--folder", os.path.join(closed, "x"))
+        self.assertIn("STOP: the folder cannot be written", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        used = os.path.join(self.base, "used")
+        self.assertEqual(self.run_it("go", "--request", self.request, "--folder", used).returncode, 0)
+        with open(self.request, "a", encoding="utf-8") as fh:
+            fh.write("And in rivers?\n")
+        for place, mode in ((used, 0), (os.path.join(used, "events.jsonl"), 0o400), (os.path.join(used, "tmp", "triangulate"), 0o500)):
+            with self.subTest(place=place):
+                before = os.stat(place).st_mode
+                os.chmod(place, mode)
+                done = self.run_it("go", "--request", self.request, "--folder", used)
+                os.chmod(place, before)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertRegex(done.stderr, "^STOP: ")
+                self.assertIn("the same command goes on" if place.endswith("triangulate") else "Give another with --folder", done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+
     def test_a_probe_or_a_refused_command_leaves_the_question_as_it_was(self):
         import fcntl
         folder = os.path.join(self.base, "mine")
@@ -147,7 +204,9 @@ class TestEntry(Case):
             fh.write("Another question\n")
         with open(os.path.join(folder, "tmp", "triangulate", "run.lock"), "a", encoding="ascii") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
-            self.assertIn("already going", self.run_it("go", "--request", other, "--folder", folder).stderr)
+            said = self.run_it("go", "--request", other, "--folder", folder).stderr
+            for words in ("already going", folder, "--folder"):
+                self.assertIn(words, said)
         with open(place, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "How do tides work?\n")
         self.assertIn("Finished before", self.run_it("go", "--folder", folder).stdout)

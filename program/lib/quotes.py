@@ -13,8 +13,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-# The quote states this module decides. The states set by callers (relocated, reader-only,
-# no-raw-text) are not decided here.
+# The quote states that this module decides.
 EXACT = "exact"
 NORMALIZED = "normalized"
 REPAIRED = "repaired"

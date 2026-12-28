@@ -1,7 +1,7 @@
 """What the texts of program/prompts must say, and where the program puts its own words: python3 -B tests/test_prompts.py
 
-A text cannot be proved good here. These are the faults that an audit found in them: an order placed where orders are not obeyed, two
-rules that contradict each other, and rules that the program or the owner has and no text told.
+A text cannot be proved good here. These are faults that such texts can have: an order placed where orders are not obeyed, two rules that
+contradict each other, and rules that the program has and no text tells.
 """
 import os
 import re
@@ -92,8 +92,8 @@ class Rules(unittest.TestCase):
         self.assertIn("a calculation that the decision needs", text_of("gaps-2"))
 
     def test_the_reader_looks_for_what_carrying_it_out_takes(self):
-        """On two topics, of the 24 losses that the author had before them, the readers missed above all the practical ones: when what is
-        bought arrives, renting before buying, which one to buy, how to choose it."""
+        """Without this question the readers miss above all the practical things: when what is bought arrives, renting before buying, which one to
+        buy, how to choose it."""
         self.assertRegex(text_of("left-out"), r"\n- [^\n]*carry out what the answer recommends[^\n]*\?\n")
 
     def test_what_the_request_takes_for_granted(self):
@@ -107,9 +107,9 @@ class Rules(unittest.TestCase):
         self.assertIn("never leaves its place empty", text_of("repair"))
 
     def test_the_second_correction_leaves_the_answer_whole(self):
-        """What two agents found in its text before it was used: a change made in one of its places, two edits on the same words, a maximum of the
-        request forgotten, a condition that never reaches the short answer. And what its trial showed: a time promised by a supplier joined to a
-        limit for times that were measured, one dear month told and a dearer one not, and details of options that the answer rejects."""
+        """Small edits can go wrong in these ways: a change made in one of its places, two edits on the same words, a maximum of the request
+        forgotten, a condition that never reaches the short answer, a time promised by a supplier joined to a limit for times that were measured,
+        one dear month told and a dearer one not, and details of options that the answer rejects."""
         text = text_of("amend")
         for said in ("the short answer agrees with the body", "Two edits cannot touch the same words", "A maximum that the request gives still holds",
                      "give an edit in the short answer too", "leave \"id\" empty", "Do not join it to a limit",
@@ -122,8 +122,8 @@ class Rules(unittest.TestCase):
         self.assertEqual([bool(r["refused"]) for r in rows], [False, True])
 
     def test_a_limit_that_several_things_move(self):
-        """Repeated with one limit for each case, the answer on panels still had limits by a yardstick that was not that of its verdict, none for who
-        had two of the conditions at once, and two purchases that did not fit together in the money."""
+        """With one limit for each case, an answer can still have limits by a yardstick that is not that of its verdict, none for who has two of the
+        conditions at once, and two purchases that do not fit together in the money."""
         for name, said in (("common", "gives the last step for each combination"), ("lead", "use one yardstick"), ("lead", "fits in the money"),
                            ("lead", "only when they count the same"), ("amend", "all the combinations that can hold together"), ("agrees", "the yardstick of the verdict"),
                            ("agrees", "with the money that this person has"), ("facts", "with or without tax"), ("correction", "only when all are done"),
@@ -137,8 +137,8 @@ class Rules(unittest.TestCase):
         self.assertRegex(rule, r"only a warning beside it.*sum again first.*put in its place.*from a page, a sum or what this person asked for.*short answer, the plan and the budget follow")
 
     def test_the_author_and_not_a_reader_settles_a_condition(self):
-        """An editor who had not done the research made two answers that eight judges of eight preferred, and altered conditions in both: the rule
-        of a test written anew, a way to save closed more flatly than its figures, another advice for who already had the thing."""
+        """Who has not done the research alters conditions when it edits: the rule of a test written anew, a way to save closed more flatly than its
+        figures, another advice for who already had the thing."""
         text = text_of("amend")
         for said in ("Do not write a third rule", "changes only because of a page or of a sum done again", "the answer may grow by that", "Never cut a condition, a warning, a doubt or a source",
                      "keeps the force that it had", "an exception stands in the condition itself", "is told as yours", "a range beside a range",
@@ -149,8 +149,8 @@ class Rules(unittest.TestCase):
             self.assertIn("is a good result", text_of(name), name)
 
     def test_the_free_step_goes_first_and_the_conditions_stand_together(self):
-        """An answer began with a purchase of 22,299 USD, and told in its last section the free trial that could make it useless; its conditions
-        to go on were in three places and did not agree."""
+        """An answer that begins with a dear purchase, and tells in its last section the free trial that can make it useless, sends the person to
+        spend first; and conditions told in three places may not agree."""
         for said in ("What is urgent or has a deadline goes first", "what costs nothing or can be undone goes before what costs money",
                      "the figure, the date or the sign", "a threshold that is yours is told as yours", "a calculation still says at which value its result changes"):
             self.assertIn(said, text_of("lead"))
@@ -159,8 +159,7 @@ class Rules(unittest.TestCase):
         self.assertIn("apart from what the short answer tells of the body", text_of("person"))
 
     def test_no_list_of_all_the_conditions_is_asked_for(self):
-        """Asked for one single list of conditions, two answers gave one of seventeen and one of ten, with tables beside it: four blind judges of
-        four found them harder to read than the answer made without that rule."""
+        """Asked for one single list of conditions, an answer gives one of ten or more, with tables beside it, and is harder to read."""
         for name in ("lead", "correction", "amend", "person"):
             for said in ("single list", "in one list", "in one place", "row of the list"):
                 self.assertNotIn(said, text_of(name), name)
@@ -168,8 +167,8 @@ class Rules(unittest.TestCase):
         self.assertIn("says the same wherever it is told", text_of("lead"))
 
     def test_what_is_recommended_is_followed_to_its_end(self):
-        """Three products were recommended without saying whether they were of the kind that the same answer called safe, and the cost of
-        sending one was missing, which broke the limit that the answer had set."""
+        """A product can be recommended without saying whether it is of the kind that the same answer calls safe, or without the cost of sending it,
+        which may break the limit that the answer sets."""
         lead = text_of("lead")
         for said in ("follow the purchase to its end", "shipping", "after a trial", "meets the advice and the limits that the answer itself gives"):
             self.assertIn(said, lead)
@@ -177,7 +176,7 @@ class Rules(unittest.TestCase):
         self.assertRegex(text_of("facts"), r"advice and the limits that the answer itself gives")
 
     def test_the_helpers_read_the_part_that_they_need(self):
-        """They read 465 parts of pages whole and used --find 133 times, and with the author took more than half of the cost."""
+        """Pages read whole are most of what a research costs."""
         text = text_of("helper")
         for said in ("Begin with `--find`", "`--from`", "a lower number", "conditions", "Read a page whole when"):
             self.assertIn(said, text)
@@ -197,13 +196,13 @@ class Rules(unittest.TestCase):
                 self.assertEqual(sum(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text) is not None for text in said.values()), 1)
 
     def test_the_limits_come_after_what_is_recommended_and_a_candidate_meets_the_request(self):
-        """In a real research a table of seventeen limits stood before the products, and the first product had no supplier, which the request asked for."""
+        """A long table of limits before what was asked for hides it, and a product without the supplier that the request asks for does not answer."""
         for name, said in (("lead", "after they know what it is"), ("lead", "A condition that the request itself sets"), ("lead", "never with that of one that only looks like it"),
                            ("correction", "not before they know what is recommended"), ("correction", "has to meet the conditions of the request")):
             self.assertIn(said, text_of(name), name)
 
     def test_a_limit_counts_together_what_may_hold_together(self):
-        """In a real research the most to pay was 4,400, or 3,980, or 3,950, or 3,000, each for one reason alone, and the middle price was of another kind of roof."""
+        """Four limits of what to pay, each for one reason alone, do not say which one holds; and a middle price of another case misleads."""
         for name, said in (("lead", "limits that each count one alone"), ("lead", "for the case that is likeliest for this person"), ("lead", "The middle case of a cost is that of this person's own case"),
                            ("lead", "two sites of the same firm are one seller"), ("lead", "What a helper warns of a figure"), ("lead", "a condition of your advice and is nobody's subject"),
                            ("agrees", "when two of them hold at once"), ("agrees", "the case for which the main figures are told"), ("person", "what to do when two hold at once"),
@@ -211,7 +210,7 @@ class Rules(unittest.TestCase):
             self.assertIn(said, text_of(name), name)
 
     def test_a_sum_is_made_by_the_program(self):
-        """Both checkers of facts did their sums by hand, and asked for this."""
+        """A sum done by hand can be wrong without a word."""
         self.assertIn("calc 'price = 540; years = 6; price / years'", text_of("common"))
         for name in ("lead", "facts", "amend", "correction"):
             self.assertIn("with `calc`", text_of(name), name)

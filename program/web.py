@@ -1552,6 +1552,8 @@ def read(url: str, find: str | None, start: int, run, env=None, agent: str | Non
     lines, text = _head(page), page["text"]
     if page["state"] != "ok":
         return "\n".join(lines)
+    if len(page.get("folded_text") or "") > len(text):
+        lines.append("This page keeps %s characters more folded, which are not given here: what is below may be the lesser part of it." % format(len(page["folded_text"]), ","))
     had, known = _had(run, url, agent)
     if find:
         windows = [w for w in quotes.windows(find, text, count=PASSAGES, max_chars=PASSAGE_CHARS) if w[2] > 0]

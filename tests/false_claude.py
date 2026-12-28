@@ -161,7 +161,7 @@ def main():
             "no-queries": '{"needs":[{"need":"SECRET-NEED","why":"w"}],"sources":[{"id":"Alpha"},{"id":"beta","queries":["beta one"]}]}',
             "all": json.dumps({"edits": [{"old": DRAFT, "new": "Corrected."}]}), "none": '{"edits":[]}',
             "misplaced": '{"edits":[{"id":"R-01","old":"Words that nobody wrote","new":"x"}]}'}.get(fault, reply(name, asked))
-    code = ended(text)
+    code = ended("```markdown\n" + text + "\n```" if fault == "fenced" else text)
     if fault == "slow-end":                 # it replied, and does not end
         time.sleep(60)
     if fault == "kill-parent-after":         # the reply is in the stream, and nobody recorded it

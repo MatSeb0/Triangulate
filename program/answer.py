@@ -839,11 +839,43 @@ MARK = re.compile(r"^[ \t*#>`]*={3,}\s*OBJECTIONS\s*={3,}[ \t*`]*\r?$", re.M)
 REPLY = re.compile(r"^[\s|*`-]*(O-\d+)[\s*`]*\|[\s*`]*(corrected|kept)[\s*`]*(?:\|\s*(.*?)\s*\|?)?\s*$", re.I)
 
 
+FENCE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)]|>)\s+)*(`{3,}|~{3,})([^`\r]*)\r?$")               # also on the line of an item
+
+
+def outside_code(text):
+    """(the text without its blocks of code, whether its last block is still open)."""
+    out, opened = [], ""
+    for line in text.split("\n"):
+        m = FENCE.match(line)
+        if m and not opened:
+            opened = m.group(1)
+        elif m and m.group(1).startswith(opened) and not m.group(2).strip():
+            opened = ""
+        elif not opened:
+            out.append(line)
+    return "\n".join(out), bool(opened)
+
+
+def unfenced(text):
+    """The text without the fence of code in which the whole of it came. An answer that begins and ends with blocks of its own has its short
+    answer, or its list of sources, outside them."""
+    m = re.fullmatch(r"\s*(`{3,}|~{3,})(?:markdown|md)?[ \t]*\r?\n(.*?)\r?\n[ \t]*\1\s*", text, re.S | re.I)
+    known = next((f for f in (short_lines, source_lines) if m and f(lines_of(m.group(2)))), None)
+    return m.group(2) if known and not known(lines_of(outside_code(text)[0])) else text
+
+
 def split_correction(reply):
     """(the answer, [{id, reply, reason}]) of the correction turn."""
     mark = MARK.search(reply)
     if mark:
-        return reply[:mark.start()].strip("\r\n"), read_replies(reply[mark.end():])
+        answer, after = reply[:mark.start()].rstrip(), read_replies(reply[mark.end():])
+        # The line may stand in a fence of its own, outside that of the answer or inside it.
+        alone, fence = re.sub(r"\n[ \t]*(?:`{3,}|~{3,})\w*$", "", answer).rstrip(), FENCE.match(answer.lstrip().split("\n")[0])
+        forms = [alone, answer] + ([answer + "\n" + fence.group(1)] if fence else [])
+        answer = next((unfenced(form) for form in forms if unfenced(form) != form),
+                      alone if outside_code(answer)[1] else answer)
+        return answer.strip("\r\n"), after
+    reply = unfenced(reply)
     lines = reply.rstrip().split("\n")
     last = len(lines)                    # the line was forgotten: the replies are the lines that end the text
     while last and (REPLY.match(lines[last - 1]) or not lines[last - 1].strip()):
@@ -1089,7 +1121,7 @@ def repaired(text, edits, urls):
             end -= 0 if new.endswith("\n") else len(old) - len(old.rstrip("\n"))
             start += 0 if new.startswith("\n") else len(old) - len(old.lstrip("\n"))
         refused = ("its words are not in the answer exactly once" if not old.strip() or text.count(old) != 1
-                   else "it does not say what takes their place" if e.get("new") is None
+                   else "it does not say what takes their place" if not isinstance(e.get("new"), (str, int, float)) or isinstance(e["new"], bool)
                    else "it is outside the places that fail" if not touched <= allowed
                    else "it takes out or breaks a line of the text" if not items and not touched <= listed and (not new.strip() or "\n" in new + old)
                    else "it takes out a source and leaves its quote" if not new.strip() and leaves_its_quote(

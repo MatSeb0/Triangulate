@@ -1079,6 +1079,16 @@ class Sides(Case):
                 if name in AUTHOR:                   # the author still remembers its research
                     self.assertEqual(len({c["session"] for c in self.calls() if c["part"] in AUTHOR}), 1)
 
+    def test_why_the_correction_failed_is_told(self):
+        self.finished(*self.go([{"at": "correction", "do": "error", "times": 3}]))
+        self.assertRegex(self.file("checks.md"), r"NOT DONE, correction: [^\n]*400 this request is not valid")
+
+    def test_an_answer_given_as_code_is_given_as_text(self):
+        self.finished(*self.go([{"at": "lead", "do": "fenced"}, {"at": "correction", "do": "fenced"}]))
+        for name in ("draft.md", "corrected.md", "report.md"):
+            self.assertNotIn("```", self.file(name), name)
+        self.assertGreater(len(self.json("statements.json")), 0)
+
     def test_an_outage_tells_where_the_answer_stands(self):
         for name, file in (("facts", "draft.md"), ("amend", "corrected.md"), ("repair", "amended.md")):
             with self.subTest(at=name):
@@ -1468,6 +1478,9 @@ class Small(unittest.TestCase):
                                       ("The response stopped arriving.", True, True), ("Part of the response never arrived", True, True),
                                       ("The response stream was malformed", True, True), ("Your computer went to sleep before", True, True),
                                       ("Opus is experiencing high load, please use /model", True, True), ("Connection lost before a response", True, True),
+                                      ("Failed to refresh OAuth token: another Claude Code process is refreshing it", True, True),
+                                      ("OAuth access token could not be refreshed: another Claude Code process is holding the refresh lock", True, True),
+                                      ("Could not refresh your login because another Claude Code process is refreshing it", True, True),
                                       ("API Error: Request was aborted.", True, False),
                                       ("API Error: 400 due to tool use concurrency issues.", True, False), ("API Error: 413 too large", True, False),
                                       ("Prompt is too long", True, False), ("The study had 500 people and the API was overloaded", False, False)):
