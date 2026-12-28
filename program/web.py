@@ -453,7 +453,8 @@ class Client(net.Client):
         interval, shop = max(self.policy.throttle_s, self.intervals.get(host_name, 0.0)), commerce.shop_of(host_name)
         if shop:                                             # one pace for all the hosts of a shop, its pages of products too
             interval = max(interval, commerce.SHOP_S)
-        self.env.sleep(self.store.take_turn(self.env, shop or host_name, interval, self.end))
+        end = self.end if self.asking is None else self.end - REQUEST_S / 2      # a slow source may answer in half a minute, and COMMAND_S is over
+        self.env.sleep(self.store.take_turn(self.env, shop or host_name, interval, end))
         self.still_open()
         return True
 
@@ -463,7 +464,7 @@ class Client(net.Client):
             return False
         if self.is_link and ways.interface(fetch._doc(url) or url) is not None:
             self.leads_to = url
-        return self.leads_to is None and not ways.closed_by_key(self.env, url)
+        return self.leads_to is None and not ways.closed_by_key(self.env, url, copies=self.asking is None)
 
     def may_ask(self, url: str) -> bool:
         """False for an address that refused in this run, for another form of the same page and for one that carries it, as a mirror or an

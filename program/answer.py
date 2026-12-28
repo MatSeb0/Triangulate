@@ -1041,6 +1041,28 @@ def whole_block(lines, touched, old, new, gone):
         before is not None and heading(lines[before][1]) and (after is None or heading(lines[after][1])))
 
 
+def leaves_its_quote(text, lines, touched, listed, start, end, others):
+    """Whether taking text[start:end] out of the list of sources takes a source and leaves under it a line, as its quote, that would pass to
+    the source before it. others: what the other edits of the same reply take out."""
+    linked = [i for i in touched if i in listed and listed_links(lines[i][1])]
+    if not linked:
+        return False
+    own = max(linked)
+    at, line = lines[own]
+    if listed_links(line[:max(0, start - at)] + line[max(0, end - at):]):           # it keeps a link
+        return False
+    margin = lambda line: len(line) - len(line.lstrip())  # noqa: E731
+    out = "\n".join(old for old in others if text.count(old) == 1)
+    for i in range(own + 1, len(lines)):
+        below = lines[i][1]
+        if below.strip() and (i not in listed or margin(below) <= margin(line) or opens_entry(below)):
+            break
+        mark = BULLET.match(below)
+        if below.strip() and i not in touched and below[mark.end() if mark else 0:].strip() not in out:
+            return True
+    return False
+
+
 def repaired(text, edits, urls):
     """(the text with the author's edits, [{old, new, refused}]). An edit is taken only inside the lines that link to one of
     these addresses or belong to its entry in the list of sources, or inside any line when urls is None, which may also take out or add
@@ -1053,8 +1075,9 @@ def repaired(text, edits, urls):
         if own or urls is None:
             allowed.add(i)
     rows, taken, gone = [], [], set()
+    words = lambda e, k: str(e[k]) if isinstance(e.get(k), (str, int, float)) and not isinstance(e[k], bool) else ""  # noqa: E731
     for e in edits:
-        old, new = (str(e[k]) if isinstance(e.get(k), (str, int, float)) and not isinstance(e[k], bool) else "" for k in ("old", "new"))
+        old, new = words(e, "old"), words(e, "new")
         start = text.find(old)
         end = start + len(old)
         touched = {i for i, (at, line) in enumerate(lines) if at < end and start <= at + len(line)}
@@ -1069,6 +1092,8 @@ def repaired(text, edits, urls):
                    else "it does not say what takes their place" if e.get("new") is None
                    else "it is outside the places that fail" if not touched <= allowed
                    else "it takes out or breaks a line of the text" if not items and not touched <= listed and (not new.strip() or "\n" in new + old)
+                   else "it takes out a source and leaves its quote" if not new.strip() and leaves_its_quote(
+                       text, lines, touched, listed, start, end, [words(o, "old") for o in edits if o is not e and o.get("new") is not None and not words(o, "new").strip()])
                    else "it overlaps another" if any(start < z and a < end for a, z, _new in taken) else None)
         rows.append({"old": old, "new": new, "refused": refused})
         if not refused:

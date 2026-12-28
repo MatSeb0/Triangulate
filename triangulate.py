@@ -51,7 +51,8 @@ def overdue(folder):
     """The researches, beside this one or in the usual place, that hold data of YouTube for longer than its terms allow."""
     today, found = datetime.now(timezone.utc).strftime("%Y-%m-%d"), []
     for base in dict.fromkeys((os.path.realpath(os.path.expanduser(BASE)), os.path.dirname(folder))):
-        for run in glob.glob(os.path.join(glob.escape(base), "*", "tmp", "triangulate", "*", "")):
+        runs = [run for name in ("*", ".[!.]*") for run in glob.glob(os.path.join(glob.escape(base), name, "tmp", "triangulate", "*", ""))]
+        for run in runs:
             with contextlib.suppress(OSError, OverflowError):                # a reminder never stops a research
                 if (research.youtube_until(run) or today) < today:
                     found.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(run)))))

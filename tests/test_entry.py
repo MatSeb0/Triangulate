@@ -96,6 +96,10 @@ class TestEntry(Case):
         self.assertTrue(os.path.isdir(old))                          # it is told, and nothing is deleted
         self.assertNotIn("30 days", self.run_it("probe").stdout)
 
+    def test_a_research_in_a_hidden_folder_is_reminded_too(self):
+        hidden = self.asked_youtube(".hidden", "2020-01-01")
+        self.assertIn(hidden, self.run_it("go", "--request", self.request).stdout)
+
     def test_a_log_that_cannot_be_read_stops_nothing(self):
         far, closed = self.asked_youtube("far", "9999-12-30"), self.asked_youtube("closed", "2020-01-01")
         log = os.path.join(closed, "tmp", "triangulate", "20200101-000000-abcd", "requests.jsonl")

@@ -56,6 +56,7 @@ _ELI = re.compile(r"/eli/(reg|dir|dec)[a-z_]*/([0-9]{4})/([0-9]{1,5})(?:/(?:oj|(
 
 _ADDRESS = re.compile(r"https?://[^\s<>\"]+")
 _ACCOUNT = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?\Z")
+_CARRIED = re.compile(r"(?:https?:/+|/[0-9]{14}(?:[a-z]{2}_)?/(?!https?:))([\w.-]+)", re.IGNORECASE)     # the host of an address inside another one
 _ENDS = re.compile(r"\A(?:https?://)?(?:www\.)?|/\Z")        # what an address may lack when it is shown
 
 # What names a study in the address of a publisher, and what is added to it there.
@@ -101,11 +102,17 @@ def interface(address: str) -> tuple | None:
     return None
 
 
-def closed_by_key(env, address: str) -> bool:
-    """True for a page of YouTube, or an archived copy of one, when there is a key of its interface: whoever uses it may not read the pages
-    by program."""
-    host = urls.host((urls.archived_original(address) or (address,))[0]) or ""
-    return (urls.site(host) in YOUTUBE or host == "youtube.googleapis.com") and env.has_env(source_youtube.KEY_ENV)
+def closed_by_key(env, address: str, copies: bool = True) -> bool:
+    """True for a page of YouTube, or a copy of one in any archive, when there is a key of its interface: whoever uses it may not read the
+    pages by program. copies: False for the request of a source, whose address holds the words that are searched."""
+    if not env.has_env(source_youtube.KEY_ENV):
+        return False
+    hosts = [urls.host((urls.archived_original(address) or (address,))[0]) or ""]
+    if copies:
+        parts = urlsplit(address)
+        carried = [parts.path, *parse_qs(parts.query).get("url", ())]
+        hosts += [host.lower() for text in carried for host in _CARRIED.findall(unquote(unquote(text)))]
+    return any(urls.site(host) in YOUTUBE or host == "youtube.googleapis.com" for host in hosts)
 
 
 def _asked(client, calls: apis.Budget, name: str, read, match: re.Match) -> apis.ApiResult:

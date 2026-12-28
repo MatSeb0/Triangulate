@@ -46,7 +46,7 @@ from sources import (test_source_arxiv, test_source_bluesky, test_source_data_eu
 HTML = (("Content-Type", "text/html; charset=utf-8"),)
 SITE = "https://news.example.org"
 ARCHIVE = "https://archive.org/wayback/available"
-NAME = "Research-Tool/2.0.0 (automated reader)"
+NAME = "Research-Tool/2.0.1 (automated reader)"
 
 
 def fixture(folder: str, name: str) -> bytes:
@@ -1788,6 +1788,32 @@ class TestSearch(WebCase):
         self.assertRegex(during[1], "^keenable: ok, [1-9]")
         self.assertRegex(first, "^keenable: ok, [1-9]")
         self.assertRegex(self.search("keenable", words), "^keenable: ok, [1-9]")
+
+    def test_words_that_hold_an_address_of_youtube_close_no_source(self):
+        """The words travel in the address of the request, which is not a copy of that page."""
+        for name in ("hacker-news-api", "steam", "gleif"):
+            with self.subTest(name):
+                self.setUp()
+                self.env.set_env(test_source_youtube.source_youtube.KEY_ENV, test_source_youtube.KEY)
+                words, answers = samples()[name]
+                for endpoint, value in answers.items():
+                    self.script(name, endpoint, value)
+                self.assertNotRegex(self.search(name, "https://www.youtube.com/watch?v=abcdefghijk"), "refused|closed")
+                self.assertTrue(self.t.requests)
+                self.assertNotRegex(self.search(name, words), "refused|closed")
+
+    def test_a_turn_that_would_end_after_the_command_is_not_waited_for(self):
+        """The answer of a slow source may take half a minute, and Claude Code cuts the command at two minutes."""
+        host = self.entries["arxiv"]["hosts"][0]
+        for ahead, sent in ((80.0, True), (95.0, False)):
+            with self.subTest(ahead):
+                self.setUp()
+                self.script("arxiv", "query", test_source_arxiv.feed())
+                web.Store(self.run_folder).take_turn(self.env, host, ahead, float("inf"))
+                start = self.env.monotonic()
+                self.assertRegex(self.search("arxiv", "coral reef"), "^arxiv: ok" if sent else "^busy: ")
+                self.assertEqual(bool(self.t.requests), sent)
+                self.assertLess(self.env.monotonic() - start, 90.0)
 
     def test_the_interval_of_the_source_is_kept_by_the_next_process(self):
         self.script("arxiv", "query", test_source_arxiv.feed())

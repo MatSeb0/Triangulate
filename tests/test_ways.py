@@ -509,6 +509,17 @@ class TestAVideoOfYouTube(WayCase):
                 self.assertEqual(web.open_table(url, self.run_folder, self.env)["state"], "blocked")
         self.assertEqual(self.sent("https://www.youtube.com/@reefs"), [])
 
+    def test_a_copy_of_youtube_in_any_archive_is_not_opened(self):
+        for address in ("https://arquivo.pt/wayback/20200101000000/" + self.PAGE, "https://web.archive.org/save/" + self.PAGE,
+                        "https://arquivo.pt/wayback/20200101000000/www.youtube.com/@reefs", "https://archive.example.org/?url=" + quote(self.PAGE, safe="")):
+            with self.subTest(address):
+                self.assertTrue(ways.closed_by_key(self.env, address))
+        for address in ("https://www.example.org/news/youtube.com-changes-its-rules", "https://github.com/someone/youtube.com",
+                        "https://news.example.org/story?ref=https://www.youtube.com/", "https://news.example.org/20240115/youtube.com",
+                        "https://www.example.org/?about=youtube", "https://arquivo.pt/wayback/20200101000000/https://www.example.org/youtube.com"):
+            with self.subTest(address):
+                self.assertFalse(ways.closed_by_key(self.env, address))
+
     def test_no_other_way_leads_to_a_page_of_youtube(self):
         channel, clip = "https://www.youtube.com/@reefs", self.PAGE.replace(number(1), number(3))
         def link_to(end):

@@ -526,6 +526,45 @@ class FinalCheck(Case):
         self.assertEqual((A.compared(text % ("", said), pages)["quotes"], A.compared(text % ("", said), pages)["given"]), (0, 1))
         self.assertIn("which was not opened", A.faults(text % ("", other), pages, never, "en")[0]["problem"])
 
+    def test_a_source_is_not_taken_out_without_its_quote(self):
+        """Its quote would stand under the source before it, and be withdrawn there as false."""
+        text = '# A\n\nIt costs 10.\n\n## Sources\n\n- [a](https://a.org/1)\n  - "The first figure is ten now"\n- [b](https://b.org/2)\n  - "The other figure is 12 now"\n'
+        line, quote = "- [b](https://b.org/2)", '  - "The other figure is 12 now"'
+        for urls in (None, ["https://b.org/2"]):
+            with self.subTest(urls=urls):
+                for old in (line, line + "\n", "[b](https://b.org/2)"):
+                    got, rows = A.repaired(text, [{"old": old, "new": ""}], urls)
+                    self.assertEqual((got, bool(rows[0]["refused"])), (text, True), old)
+                for edits in ([line + "\n" + quote], [line, quote], [quote, line]):
+                    got, rows = A.repaired(text, [{"old": old, "new": ""} for old in edits], urls)
+                    self.assertEqual([r["refused"] for r in rows], [None] * len(edits), edits)
+                    self.assertNotIn("other figure", got)
+                    self.assertIn("The first figure", got)
+
+    def test_what_is_taken_out_of_the_list_with_a_quote_left(self):
+        top = '# A\n\nIt costs 10.\n\n## Sources\n\n- [a](https://a.org/1)\n  - "The first figure is ten now"\n'
+        b, q1, q2 = "- [b](https://b.org/2)", '  - "The other figure is 12 now"', '  - "And a third one is 14 now"'
+        copy, nested = " ([copy](https://b.org/3))", "  - [c](https://c.org/4)"
+        for body, edits, taken in (
+                ([b + copy, q1], [copy], [True]),                                                  # the source stays, with one link less
+                ([b, nested, '    - "What c says of it is this"'], [b], [True]),                    # what is left is a source of its own
+                ([b, q1], ["\n" + b], [False]),
+                ([b, q1], ['  - "The first figure is ten now"\n' + b], [False]),
+                ([b, q1], ["\n" + q1], [True]),
+                ([b, q1], [b, '  - "The other figure is 13 now"'], [False, False]),                # the quote was copied wrong, and stays
+                ([b, '  - "What b says of it is this" ([p. 3](https://b.org/2#3))'], [b], [False]),   # a line with a link that opens no source
+                ([b, q1], [b, q1.strip().removeprefix("- ")], [True, True]),
+                ([b, q1, q2], [b, q1], [False, True]),
+                ([b, q1, q2], [b, q1, q2], [True, True, True]),
+                ([b, q1, q2], [b + "\n" + q1], [False])):
+            text = top + "\n".join(body) + "\n"
+            with self.subTest(body=body, edits=edits):
+                _got, rows = A.repaired(text, [{"old": old, "new": ""} for old in edits], None)
+                self.assertEqual([r["refused"] is None for r in rows], taken)
+        for odd in (True, [], {}):
+            _got, rows = A.repaired(top + b + "\n" + q1 + "\n", [{"old": b, "new": odd}], None)
+            self.assertIsNotNone(rows[0]["refused"], odd)
+
     def test_an_edit_keeps_the_end_of_its_line(self):
         text = '# A\n\n- it costs 10\n- it sells\n\n## Sources\n\n- [b](https://b.org/2)\n  - "The other figure is 12 now"\n- [c](https://c.org/3)\n'
         for old, new in (("- it costs 10\n", "- it costs 12"), ('  - "The other figure is 12 now"\n', '  - "The other figure is 13 now"'),
