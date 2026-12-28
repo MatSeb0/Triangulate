@@ -1,6 +1,6 @@
 # Triangulate
 
-Version 2.0.2. Triangulate answers one question with research on the web. It reads the pages itself and gives a link beside each fact. Other agents, who did not write the answer, try to find what is wrong or missing in it. Then a program checks the links and the quotes in its list of sources.
+Version 2.0.3. Triangulate answers one question with research on the web. It reads the pages itself and gives a link beside each fact. Other agents, who did not write the answer, try to find what is wrong or missing in it. Then a program checks the links and the quotes in its list of sources.
 
 You write a question in a text file. Claude searches, reads, writes and corrects the answer. You get the answer and a record of what was checked.
 
@@ -169,24 +169,16 @@ Nothing else is needed: the next research takes them. Or give them in the termin
 
 - Your request, the pages that are read and the answer go to Anthropic, as in any session of Claude Code.
 - The words of the searches go to Claude's web search, to the search engines Keenable and Parallel, which keep them, and to the other sources. They come from your question: do not write in it what must stay secret. The agents are told not to put data of your request into an address, but no program can guarantee it.
-- Each site that is opened sees your internet address and the name `Research-Tool/2.0.2 (automated reader)`. Your name and mail are not sent.
+- Each site that is opened sees your internet address and the name `Research-Tool/2.0.3 (automated reader)`. Your name and mail are not sent.
 - Everything read stays in your computer: in the folder of the research, and in the copy of each session that Claude Code keeps under `~/.claude/projects/`. If you delete the research, delete that too. It holds texts of others: do not publish it whole.
 
 ## The rule on blocks
 
 What is open is read, and each page is asked for once, at a slow pace. **A block is never passed**: a login, a payment, a CAPTCHA, a refusal or a "too many requests" is written down and never got around: no disguise, no mirror, no archived copy, no other address of the same page. Pages whose text is for whoever pays are read only up to where the payment begins, and stay closed when that place cannot be told; pirate sites and unofficial fronts of the networks are not opened. Only three other ways are used. Two are opened by whoever publishes: the interface that a site offers to programs without an account (PubMed, Europe PMC, Stack Exchange, posts of X and of Bluesky, the laws in EUR-Lex, and with a key the videos of YouTube, whose pages are then never opened), and the free copies of a study that its author, its journal or an official archive publish, as the open index OpenAlex lists them. The third: when a site refuses programs, as Reddit does, but asks people for no login or payment, the extract of the page that a connected search engine gives, and the answer says that it was read so. The site itself is not asked again. The archive is asked only for pages that no longer exist, take too long, are out of service or need a browser to be drawn; and not for a post when its network did not answer whether it is open. Files that ask robots to stay out (`robots.txt`) are not read, and some sites forbid programs in their terms, among them TikTok, Instagram, Facebook and Threads: knowing and respecting what applies to you is up to you.
 
-## With each AI
+## Only with Claude
 
-| | How it works | Tried |
-|---|---|---|
-| **Claude** (Claude Code) | whole: `triangulate.py` starts Claude, has the answer reviewed, checks, repairs and records | five real researches with this method, while it was being made |
-| **ChatGPT** (Codex) | by hand: the assistant follows the same method with the commands of `program/web.py` | **no.** Only the commands, in a shell and without network |
-| **Gemini** (Gemini CLI) | the same, by hand | **no.** Only the commands, in the same way |
-
-By hand there is no automatic last check, no `checks.md`, no repair, no record of the cost and no guard on the assistant's tools: it has to follow the rules by itself. If it cannot launch other agents, it reviews its own draft, which finds less. These assistants may also block the network or ask for permission for each command; how to allow it is in their own documentation.
-
-Each assistant reads its own file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`), and the three send it to one text, `INSTRUCTIONS.md`. Open the assistant in this folder and ask it for a research.
+It works with Claude Code and with no other assistant: `triangulate.py` starts Claude, has the answer reviewed, checks, repairs and records. What each agent is told was written for Claude Opus 5.6 and tried only with it. To ask for a research in a conversation, open Claude Code in this folder: it reads `CLAUDE.md`, which sends it to `INSTRUCTIONS.md`.
 
 ## What is in this folder
 

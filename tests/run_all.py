@@ -10,7 +10,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
-PROGRAMS = ["research", "tables", "web", "answer", "by_hand", "calc", "commerce", "entry", "guard", "networks", "prompts", "searxng", "second_look", "shown", "ways"]
+PROGRAMS = ["research", "tables", "web", "answer", "calc", "commands", "commerce", "entry", "guard", "networks", "prompts", "searxng", "second_look", "shown", "ways"]
 IN_PARTS = {"research": 3, "second_look": 3, "tables": 12, "web": 12}      # the slow ones, first: so many tests in each process
 
 

@@ -17,7 +17,7 @@ SHOWN, TEXT = 60_000, 220                # characters of the whole list; charact
 START_S = 30.0                           # a query is not begun with less time left than this
 # Answers after which the next query of the source is still sent. "cut": the program ended while it waited for the answer.
 GOES_ON = ("ok", "not-found", "not-for-it", "bad-words", "cut", "late", "no-list")
-AUTHOR = ("lead", "agent")               # who asked, in R/found.jsonl: the author with its helpers, or an assistant that works by hand
+AUTHOR = ("lead", "agent")               # who asked, in R/found.jsonl: the author with its helpers, or who runs web.py apart from a research
 
 
 def choices(value, names):

@@ -131,6 +131,11 @@ class Rules(unittest.TestCase):
                            ("lead", "it means no for now"), ("amend", "it means no for now"), ("agrees", "each limit with the prices that the answer found"), ("person", "the hardest to read")):
             self.assertIn(said, text_of(name), name)
 
+    def test_an_advice_that_its_figures_reject_changes(self):
+        """An author told of it twice wrote a warning beside the advice, and left it."""
+        rule = next(line for line in text_of("amend").split("\n") if "own figures reject has to change" in line)
+        self.assertRegex(rule, r"only a warning beside it.*sum again first.*put in its place.*from a page, a sum or what this person asked for.*short answer, the plan and the budget follow")
+
     def test_the_author_and_not_a_reader_settles_a_condition(self):
         """An editor who had not done the research made two answers that eight judges of eight preferred, and altered conditions in both: the rule
         of a test written anew, a way to save closed more flatly than its figures, another advice for who already had the thing."""
